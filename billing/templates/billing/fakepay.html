@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FakePay · Thanh toán</title>
+<style>
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#1d2a5b;color:#222;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+.box{background:#fff;border-radius:14px;padding:22px;max-width:380px;width:100%}
+.logo{font-weight:800;color:#1d2a5b;font-size:1.3rem}
+.amt{font-size:1.8rem;font-weight:700;margin:8px 0}
+button{width:100%;padding:12px;border:0;border-radius:8px;font:inherit;color:#fff;cursor:pointer;margin-top:10px}
+.ok{background:#1e7a3c}.ko{background:#b3261e}.muted{color:#666;font-size:.9rem}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo">FakePay</div>
+  <p class="muted">Cổng thanh toán giả lập (môi trường thử nghiệm)</p>
+  <div>{{ c.pack.name }} · {{ c.credits }} buổi</div>
+  <div class="amt">{{ amount }}</div>
+  <p class="muted">Mã giao dịch: {{ c.id }} · Trạng thái: {{ c.status }}</p>
+  <form method="post" action="/fakepay/{{ c.id }}/success">{% csrf_token %}
+    <button class="ok" type="submit" data-testid="fakepay-success">Thanh toán thành công</button></form>
+  <form method="post" action="/fakepay/{{ c.id }}/fail">{% csrf_token %}
+    <button class="ko" type="submit" data-testid="fakepay-fail">Thanh toán thất bại</button></form>
+</div>
+</body>
+</html>

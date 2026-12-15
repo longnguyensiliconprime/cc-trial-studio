@@ -1,0 +1,34 @@
+{% extends "web/base.html" %}
+{% block title %}Lịch lớp{% endblock %}
+{% block content %}
+<div class="row">
+  <h1>Lịch lớp</h1>
+  <div>
+    <a class="btn secondary" data-testid="btn-prev-week" href="/classes?from={{ prev|date:'Y-m-d' }}">‹ Tuần trước</a>
+    <a class="btn secondary" data-testid="btn-next-week" href="/classes?from={{ next|date:'Y-m-d' }}">Tuần sau ›</a>
+  </div>
+</div>
+<p class="muted" data-testid="week-range">{{ start|date:"d/m/Y" }} – {{ end|date:"d/m/Y" }}</p>
+{% for it in items %}
+<div class="card" data-testid="class-row" data-class-id="{{ it.c.id }}">
+  <div class="row">
+    <div>
+      <strong data-testid="class-title">{{ it.c.title }}</strong>
+      {% if it.c.status == "cancelled" %}<span class="muted">· Đã hủy</span>{% endif %}
+      <div data-testid="class-time">{{ it.time }}</div>
+      <div class="muted">{{ it.c.duration_minutes }} phút · {{ it.c.instructor.full_name }} · {{ it.c.credit_cost }} buổi</div>
+      <div class="muted">Còn <span data-testid="class-spots">{{ it.spots }}</span>/{{ it.c.capacity }} chỗ</div>
+    </div>
+    <form method="post" action="/classes/{{ it.c.id }}/book">{% csrf_token %}
+      <input type="hidden" name="back" value="{{ request.get_full_path }}">
+      <button type="submit" data-testid="btn-book"
+        {% if it.c.status == "cancelled" or it.past %}disabled{% endif %}>
+        {% if it.mine %}Đã đặt{% elif it.c.status == "cancelled" %}Đã hủy{% elif it.past %}Đã bắt đầu{% elif it.spots == 0 %}Hết chỗ{% else %}Đặt lớp{% endif %}
+      </button>
+    </form>
+  </div>
+</div>
+{% empty %}
+<div class="card muted" data-testid="no-classes">Không có lớp nào trong tuần này.</div>
+{% endfor %}
+{% endblock %}

@@ -34,3 +34,39 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   only Bearer tokens.
 - `POST /api/auth/register` returns 201 with the user object (no token; clients log in afterwards).
   `POST /api/auth/logout` returns 204.
+
+## Classes
+- `startsAt` must carry a UTC offset (422 otherwise); responses render times with the studio's offset.
+  Classes may be created at any time (no "must be in the future" rule) so the admin can back-fill.
+- Only `scheduled` classes can be edited (PATCH on a cancelled class → 409 `CLASS_CANCELLED`); capacity
+  can't be lowered below the current number of bookings (422). Cancelling twice → 409 `CLASS_CANCELLED`.
+- "A class with bookings" means *active* bookings: a class whose bookings were all cancelled by members can
+  still be deleted (its cancelled bookings go with it).
+- `/api/classes` includes cancelled classes (with `status: cancelled`). The date range is limited to 92 days.
+- `/api/instructor/classes` lists the instructor's classes that have not ended yet (including cancelled ones).
+- Class objects also expose `endsAt`, `bookedCount` and `instructor {id, fullName}`.
+
+## Credits and payments
+- The balance is cached on the user row (`credit_balance`, with a DB check `>= 0`) next to an append-only
+  ledger. Every change goes through `billing.services.adjust_balance`, which locks the user row.
+- Ledger reasons: `purchase`, `booking`, `booking_cancelled`, `class_cancelled`; `ref` is
+  `checkout:<uuid>` or `booking:<id>`.
+- Packs: `PATCH` may change only `name` and `active`; price and credits are immutable (create a new pack) so
+  open checkouts keep meaning. The checkout snapshots credits and price; the webhook amount is checked
+  against that snapshot.
+- Checkout returns 201. `/api/packs` is public; inactive packs → 404 on checkout.
+- FakePay is a separate module that acts like an external provider: a button press signs the event and
+  POSTs it over HTTP to `FAKEPAY_WEBHOOK_URL` (default: the app itself at 127.0.0.1:8080), then sends the
+  browser back to `/me`. Only the webhook grants credits.
+- Webhook: signature checked first (401 `INVALID_SIGNATURE`), then the body (400/422). Every signed event is
+  stored by `eventId` (unique) with its outcome, so redelivery is a no-op. Unknown checkouts, non-pending
+  checkouts, amount mismatches and late payments all answer 200 and are logged as warnings. A success for a
+  checkout past its 30-minute deadline marks it expired even if the expiry job has not run yet.
+
+## Bookings
+- Concurrency: booking, member cancellation and class cancellation lock the class row (`SELECT … FOR UPDATE`)
+  and then the member row, always in that order; a partial unique index allows one active booking per member
+  and class. Check order: cancelled → started → already booked → full → credits.
+- Cancelling a booking that is not active → 409 `BOOKING_NOT_ACTIVE`. Booking returns 201, cancel 200 with
+  the booking. A member can re-book a class after cancelling.
+- Booking statuses: `booked`, `cancelled` (by the member), `class_cancelled` (by the studio).

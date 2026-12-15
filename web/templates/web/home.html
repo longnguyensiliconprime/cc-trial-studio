@@ -3,6 +3,7 @@
 <div class="card">
   <h1>Chào mừng đến Studio</h1>
   <p>Mua gói buổi tập và đặt lớp yoga, fitness ngay trên điện thoại.</p>
+  <p><a class="btn" href="/classes">Xem lịch lớp</a></p>
   {% if not user.is_authenticated %}<p><a class="btn" href="/register">Đăng ký</a> <a class="btn secondary" href="/login">Đăng nhập</a></p>{% endif %}
 </div>
 {% endblock %}

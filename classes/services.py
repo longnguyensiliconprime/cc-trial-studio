@@ -1,0 +1,109 @@
+from datetime import datetime, time, timedelta
+
+from django.db.models import Count, Q
+
+from accounts.models import User
+from classes.models import StudioClass
+from core import clock
+from core.errors import ApiError, validation_error
+from core.validation import Fields
+
+MAX_RANGE_DAYS = 92
+
+
+def with_spots(qs):
+    return qs.select_related("instructor").annotate(
+        booked_count=Count("bookings", filter=Q(bookings__status="booked"))
+    )
+
+
+def get_class(pk) -> StudioClass:
+    cls = with_spots(StudioClass.objects.filter(pk=pk)).first()
+    if cls is None:
+        raise ApiError(404, "NOT_FOUND", "Không tìm thấy lớp học.")
+    return cls
+
+
+def to_dict(cls: StudioClass) -> dict:
+    booked = getattr(cls, "booked_count", None)
+    if booked is None:
+        booked = cls.bookings.filter(status="booked").count()
+    return {
+        "id": cls.id,
+        "title": cls.title,
+        "description": cls.description,
+        "instructorId": cls.instructor_id,
+        "instructor": {"id": cls.instructor_id, "fullName": cls.instructor.full_name},
+        "startsAt": clock.iso(cls.starts_at),
+        "endsAt": clock.iso(cls.ends_at),
+        "durationMinutes": cls.duration_minutes,
+        "capacity": cls.capacity,
+        "creditCost": cls.credit_cost,
+        "bookedCount": booked,
+        "spotsLeft": max(cls.capacity - booked, 0),
+        "status": cls.status,
+    }
+
+
+def _validate(data, partial: bool) -> dict:
+    f = Fields(data)
+    specs = [
+        ("title", lambda: f.text("title", "title")),
+        ("description", lambda: f.text("description", "description", max_len=5000, required=False, blank=True)),
+        ("instructorId", lambda: f.integer("instructorId", "instructor_id")),
+        ("startsAt", lambda: f.datetime("startsAt", "starts_at")),
+        ("durationMinutes", lambda: f.integer("durationMinutes", "duration_minutes", lo=15, hi=240)),
+        ("capacity", lambda: f.integer("capacity", "capacity", lo=1, hi=100)),
+        ("creditCost", lambda: f.integer("creditCost", "credit_cost", lo=1)),
+    ]
+    for key, run in specs:
+        if not partial or f.has(key):
+            run()
+    iid = f.out.get("instructor_id")
+    if iid is not None and not User.objects.filter(pk=iid, role=User.Role.INSTRUCTOR, is_active=True).exists():
+        f.error("instructorId", "Không phải giảng viên hợp lệ.")
+    return f.check()
+
+
+def create_class(data) -> StudioClass:
+    cls = StudioClass.objects.create(**_validate(data, partial=False))
+    return get_class(cls.pk)
+
+
+def update_class(pk, data) -> StudioClass:
+    values = _validate(data, partial=True)
+    cls = get_class(pk)
+    if cls.status == StudioClass.Status.CANCELLED:
+        raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
+    if values.get("capacity", cls.capacity) < cls.booked_count:
+        raise validation_error({"capacity": f"Đã có {cls.booked_count} người đặt."})
+    StudioClass.objects.filter(pk=pk).update(**values)
+    return get_class(pk)
+
+
+def delete_class(pk) -> None:
+    cls = get_class(pk)
+    if cls.booked_count:
+        raise ApiError(409, "CLASS_HAS_BOOKINGS", "Lớp đã có người đặt; hãy hủy lớp thay vì xóa.")
+    cls.delete()
+
+
+def day_range(day_from, day_to) -> tuple[datetime, datetime]:
+    tz = clock.studio_tz()
+    return datetime.combine(day_from, time.min, tz), datetime.combine(day_to + timedelta(days=1), time.min, tz)
+
+
+def list_between(day_from, day_to, qs=None) -> list[StudioClass]:
+    if day_to < day_from:
+        raise validation_error({"to": "Phải sau hoặc bằng 'from'."})
+    if (day_to - day_from).days >= MAX_RANGE_DAYS:
+        raise validation_error({"to": f"Tối đa {MAX_RANGE_DAYS} ngày."})
+    start, end = day_range(day_from, day_to)
+    qs = StudioClass.objects.all() if qs is None else qs
+    return list(with_spots(qs.filter(starts_at__gte=start, starts_at__lt=end)).order_by("starts_at", "id"))
+
+
+def instructor_upcoming(instructor) -> list[StudioClass]:
+    now = clock.now()
+    qs = with_spots(StudioClass.objects.filter(instructor=instructor, starts_at__gt=now - timedelta(minutes=240)))
+    return [c for c in qs.order_by("starts_at", "id") if c.ends_at > now]

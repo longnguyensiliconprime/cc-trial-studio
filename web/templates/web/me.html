@@ -1,0 +1,48 @@
+{% extends "web/base.html" %}
+{% block title %}Tài khoản{% endblock %}
+{% block content %}
+<h1>Xin chào, {{ user.full_name }}</h1>
+<div class="card row">
+  <div>Số buổi còn lại</div>
+  <div style="font-size:1.8rem;font-weight:700" data-testid="credit-balance">{{ credits.balance }}</div>
+</div>
+
+<h2>Lớp đã đặt</h2>
+{% for r in bookings %}
+<div class="card row" data-testid="booking-row" data-booking-id="{{ r.b.id }}">
+  <div>
+    <strong>{{ r.b.studio_class.title }}</strong>
+    <div>{{ r.time }}</div>
+    <div class="muted">
+      {% if r.b.status == "booked" %}Đã đặt{% elif r.b.status == "cancelled" %}Đã hủy{% else %}Lớp bị hủy{% endif %}
+      · {{ r.b.credits_paid }} buổi</div>
+  </div>
+  {% if r.cancellable %}
+  <form method="post" action="/bookings/{{ r.b.id }}/cancel">{% csrf_token %}
+    <button class="danger" type="submit" data-testid="btn-cancel-booking">Hủy đặt</button></form>
+  {% endif %}
+</div>
+{% empty %}
+<p class="muted">Bạn chưa đặt lớp nào. <a href="/classes">Xem lịch lớp</a></p>
+{% endfor %}
+
+<h2>Mua gói buổi tập</h2>
+{% for it in packs %}
+<div class="card row" data-testid="pack-row" data-pack-id="{{ it.p.id }}">
+  <div><strong data-testid="pack-name">{{ it.p.name }}</strong>
+    <div class="muted">{{ it.p.credits }} buổi · {{ it.price }}</div></div>
+  <form method="post" action="/packs/{{ it.p.id }}/buy">{% csrf_token %}
+    <button type="submit" data-testid="btn-buy">Mua</button></form>
+</div>
+{% empty %}
+<p class="muted">Hiện chưa có gói nào.</p>
+{% endfor %}
+
+<h2>Lịch sử buổi tập</h2>
+<div class="card"><table>
+  <tr><th>Thời gian</th><th>Thay đổi</th><th>Lý do</th></tr>
+  {% for l in ledger %}
+  <tr><td>{{ l.at|date:"d/m/Y H:i" }}</td><td>{% if l.delta > 0 %}+{% endif %}{{ l.delta }}</td><td>{{ l.reason }}</td></tr>
+  {% empty %}<tr><td colspan="3" class="muted">Chưa có giao dịch.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}
