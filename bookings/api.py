@@ -1,8 +1,8 @@
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from bookings import services, waitlist
-from core.auth import IsMember
+from bookings import services, suspensions, waitlist
+from core.auth import IsAdmin, IsMember
 
 
 class BookClassView(APIView):
@@ -41,8 +41,27 @@ class WaitlistEntryView(APIView):
         return Response(waitlist.to_dict(waitlist.leave(request.user, pk)))
 
 
+class AcceptOfferView(APIView):
+    permission_classes = [IsMember]
+
+    def post(self, request, pk):
+        return Response(services.to_dict(waitlist.accept(request.user, pk)), status=201)
+
+
 class MyWaitlistView(APIView):
     permission_classes = [IsMember]
 
     def get(self, request):
         return Response([waitlist.to_dict(e) for e in waitlist.entries_for(request.user)])
+
+
+class MemberSuspensionView(APIView):
+    """GET the member's current booking suspension; DELETE lifts it."""
+
+    permission_classes = [IsAdmin]
+
+    def get(self, request, pk):
+        return Response(suspensions.current(pk))
+
+    def delete(self, request, pk):
+        return Response(suspensions.lift(pk, request.user))

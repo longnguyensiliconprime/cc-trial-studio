@@ -25,10 +25,29 @@ When a class is full, members can join its waitlist instead of failing.
   "Không đủ credit để nhận chỗ" at most once per class.
 - Promotion happens immediately, inside the freeing action's transaction (not in a job), and is
   concurrency-safe: simultaneous cancellations never overfill the class and never promote the same member twice.
-- When the class starts, the remaining entries are closed by a background job and those members get
+- When the class starts, the remaining entries (including open offers) are closed by a background job and those members get
   "Lớp đã bắt đầu, bạn chưa có chỗ".
+
+## Offers close to the start
+(Studio owner's change, together with F2.) The rule above holds while the spot frees up **more than 2 hours**
+before `startsAt` (exactly 2 hours still counts). Within 2 hours a freed spot is not booked automatically:
+- The first eligible member in line (enough credits, not suspended from booking) gets an offer: the entry's
+  `status` becomes `offered` with `offerExpiresAt` = now + 30 minutes, and they get the email
+  "Có chỗ trống — xác nhận trong 30 phút" with a link to `/me?offer={entryId}`. Members short of credits
+  are skipped as before. No credits are taken yet; the offer holds the spot (it is not in `spotsLeft`).
+- `POST /api/waitlist/{entryId}/accept` (owner) within the 30 minutes books the class → 201 with the booking;
+  credits are deducted then and the booking email is sent. After the 30 minutes → 409 `OFFER_EXPIRED`.
+  Other errors: an entry without an offer → 409 `NO_OFFER`; an entry no longer in line → 409
+  `WAITLIST_NOT_ACTIVE`; not enough credits → 402 `INSUFFICIENT_CREDITS` (the offer stays open);
+  suspended → 409 `BOOKING_SUSPENDED`; class started → 409 `CLASS_STARTED`; someone else's entry → 404.
+- A background job ends offers that were not accepted within 30 minutes (`offer_expired`; the member
+  leaves the line) and offers the spot to the next eligible member. Declining (`DELETE /api/waitlist/{entryId}`)
+  passes it on immediately.
+- `GET /api/me/waitlist` includes open offers (`position: null`, `offerExpiresAt`); the admin line and the
+  roster list open offers first, with `status`.
 
 ## Web UI
 - `/classes`: full class rows have `btn-join-waitlist`; once joined the row shows `waitlist-status`.
-- `/me`: `waitlist-row` per entry with `waitlist-position` and `btn-leave-waitlist`.
+- `/me`: `waitlist-row` per entry with `waitlist-position` and `btn-leave-waitlist`; an offered entry shows
+  `waitlist-offer` and `btn-accept-offer` instead of the position.
 - `/instructor`: `waitlist-row` entries under each class's roster.

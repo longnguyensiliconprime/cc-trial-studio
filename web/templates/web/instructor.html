@@ -1,20 +1,29 @@
 {% extends "web/base.html" %}
 {% block title %}Lớp của tôi{% endblock %}
 {% block content %}
-<h1>Lớp sắp tới của tôi</h1>
+<h1>Lớp của tôi</h1>
 {% for it in items %}
 <div class="card" data-testid="instructor-class-row" data-class-id="{{ it.c.id }}">
-  <strong data-testid="class-title">{{ it.c.title }}</strong>{% if it.c.status == "cancelled" %} <span class="muted">· Đã hủy</span>{% endif %}
+  <strong data-testid="class-title">{{ it.c.title }}</strong>{% if it.c.status == "cancelled" %} <span class="muted">· Đã hủy</span>{% elif it.ended %} <span class="muted">· Đã kết thúc</span>{% endif %}
   <div data-testid="class-time">{{ it.time }}</div>
   <div class="muted">{{ it.c.duration_minutes }} phút · {{ it.c.booked_count }}/{{ it.c.capacity }} học viên</div>
   <ul>
-    {% for r in it.roster %}<li data-testid="roster-row">{{ r.fullName }} <span class="muted">· {{ r.email }}</span></li>
+    {% for r in it.roster %}<li data-testid="roster-row" data-booking-id="{{ r.bookingId }}" data-status="{{ r.status }}">{{ r.fullName }} <span class="muted">· {{ r.email }}</span>
+      <span data-testid="roster-status">{% if r.status == "attended" %}· Có mặt{% elif r.status == "no_show" %}· Vắng mặt{% endif %}</span>
+      {% if it.can_mark %}
+      <form method="post" action="/instructor/classes/{{ it.c.id }}/attendance" style="display:inline">{% csrf_token %}
+        <input type="hidden" name="bookingId" value="{{ r.bookingId }}">
+        <button type="submit" name="status" value="attended" data-testid="btn-mark-attended"{% if r.status == "attended" %} disabled{% endif %}>Có mặt</button>
+        <button class="secondary" type="submit" name="status" value="no_show" data-testid="btn-mark-noshow"{% if r.status == "no_show" %} disabled{% endif %}>Vắng</button>
+      </form>
+      {% endif %}
+    </li>
     {% empty %}<li class="muted">Chưa có học viên đặt chỗ.</li>{% endfor %}
   </ul>
   {% if it.waitlist %}
   <div class="muted">Danh sách chờ ({{ it.waitlist|length }})</div>
   <ol>
-    {% for w in it.waitlist %}<li data-testid="waitlist-row">{{ w.fullName }} <span class="muted">· {{ w.email }}</span></li>{% endfor %}
+    {% for w in it.waitlist %}<li data-testid="waitlist-row">{{ w.fullName }} <span class="muted">· {{ w.email }}{% if w.status == "offered" %} · đã mời nhận chỗ{% endif %}</span></li>{% endfor %}
   </ol>
   {% endif %}
 </div>

@@ -7,20 +7,31 @@
   <div style="font-size:1.8rem;font-weight:700" data-testid="credit-balance">{{ credits.balance }}</div>
 </div>
 
+{% if suspended_until %}
+<div class="card" data-testid="suspension-banner">Tài khoản tạm khóa đặt lớp đến {{ suspended_until }}
+  do vắng mặt 3 buổi trong 30 ngày.</div>
+{% endif %}
+
 <h2>Lớp đã đặt</h2>
 {% for r in bookings %}
-<div class="card row" data-testid="booking-row" data-booking-id="{{ r.b.id }}">
+<div class="card row" id="booking-{{ r.b.id }}" data-testid="booking-row" data-booking-id="{{ r.b.id }}">
   <div>
     <strong>{{ r.b.studio_class.title }}</strong>
     <div>{{ r.time }}</div>
     <div class="muted">
-      {% if r.b.status == "booked" %}Đã đặt{% elif r.b.status == "cancelled" %}Đã hủy{% else %}Lớp bị hủy{% endif %}
-      · {{ r.b.credits_paid }} buổi</div>
+      <span data-testid="booking-status" data-status="{{ r.b.status }}">{{ r.status }}</span>
+      · {{ r.b.credits_paid }} buổi{% if r.b.refunded_credits %} · đã hoàn {{ r.b.refunded_credits }}{% endif %}</div>
   </div>
-  {% if r.cancellable %}
-  <form method="post" action="/bookings/{{ r.b.id }}/cancel">{% csrf_token %}
+  {% if r.cancellable %}{% if r.refund is not None %}
+  <form method="post" action="/bookings/{{ r.b.id }}/cancel" data-testid="cancel-confirm">{% csrf_token %}
+    <div data-testid="cancel-refund-preview" data-refund="{{ r.refund }}">Hủy bây giờ: hoàn {{ r.refund }}/{{ r.b.credits_paid }} buổi
+      {% if r.refund == r.b.credits_paid %}(hủy trước 24 giờ){% elif r.refund %}(50%, hủy dưới 24 giờ){% else %}(hủy dưới 24 giờ, không đủ hoàn){% endif %}</div>
+    <button class="danger" type="submit" data-testid="btn-confirm-cancel">Xác nhận hủy</button>
+    <a class="btn secondary" href="/me" data-testid="btn-keep-booking">Giữ chỗ</a></form>
+  {% else %}
+  <form method="get" action="/me#booking-{{ r.b.id }}"><input type="hidden" name="cancel" value="{{ r.b.id }}">
     <button class="danger" type="submit" data-testid="btn-cancel-booking">Hủy đặt</button></form>
-  {% endif %}
+  {% endif %}{% endif %}
 </div>
 {% empty %}
 <p class="muted">Bạn chưa đặt lớp nào. <a href="/classes">Xem lịch lớp</a></p>
@@ -33,11 +44,20 @@
   <div>
     <strong>{{ w.e.studio_class.title }}</strong>
     <div>{{ w.time }}</div>
+    {% if w.e.status == "offered" %}
+    <div data-testid="waitlist-offer">Có chỗ trống cho bạn — xác nhận trước {{ w.offer_until }}
+      (trừ {{ w.e.studio_class.credit_cost }} buổi)</div>
+    {% else %}
     <div class="muted">Vị trí <span data-testid="waitlist-position">{{ w.position }}</span>
       · cần {{ w.e.studio_class.credit_cost }} buổi khi có chỗ</div>
+    {% endif %}
   </div>
+  {% if w.offer_open %}
+  <form method="post" action="/waitlist/{{ w.e.id }}/accept">{% csrf_token %}
+    <button type="submit" data-testid="btn-accept-offer">Nhận chỗ</button></form>
+  {% endif %}
   <form method="post" action="/waitlist/{{ w.e.id }}/leave">{% csrf_token %}
-    <button class="secondary" type="submit" data-testid="btn-leave-waitlist">Rời danh sách chờ</button></form>
+    <button class="secondary" type="submit" data-testid="btn-leave-waitlist">{% if w.e.status == "offered" %}Từ chối{% else %}Rời danh sách chờ{% endif %}</button></form>
 </div>
 {% endfor %}
 {% endif %}
