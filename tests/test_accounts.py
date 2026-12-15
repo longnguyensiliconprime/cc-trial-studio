@@ -120,3 +120,19 @@ def test_web_register_and_login(client, db):
     assert b'data-testid="error-message"' in r.content
     r = client.post("/login", {"email": "a@b.com", "password": "long-enough-1"})
     assert r.status_code == 302
+
+
+@pytest.mark.parametrize("local_len", [243, 250, 308])  # 254 is the limit: 243 + len("@example.com") = 255
+def test_overlong_email_is_422(api, admin_api, client, local_len):
+    email = "a" * local_len + "@example.com"
+    r = reg(api, email=email)
+    assert r.status_code == 422 and set(r.json()["error"]["fields"]) == {"email"}
+    r = admin_api.post("/api/admin/instructors", {"email": email, "fullName": "Coach"}, format="json")
+    assert r.status_code == 422 and set(r.json()["error"]["fields"]) == {"email"}
+    r = client.post("/register", {"email": email, "password": "long-enough-1", "fullName": "A"})
+    assert r.status_code == 400 and b'data-testid="error-message"' in r.content
+
+
+def test_email_at_max_length_is_accepted(api):
+    email = "a" * 242 + "@example.com"
+    assert len(email) == 254 and reg(api, email=email).status_code == 201
