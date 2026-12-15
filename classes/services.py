@@ -15,8 +15,20 @@ MAX_RANGE_DAYS = 92
 
 def with_spots(qs):
     return qs.select_related("instructor").annotate(
-        booked_count=Count("bookings", filter=Q(bookings__status__in=HELD))
+        booked_count=Count("bookings", filter=Q(bookings__status__in=HELD), distinct=True),
+        offered_count=Count("waitlist_entries", filter=Q(waitlist_entries__status="offered"), distinct=True),
     )
+
+
+def spots_left(cls) -> int:
+    """Free spots: capacity minus bookings and open waitlist offers (which hold a spot for 30 minutes)."""
+    booked = getattr(cls, "booked_count", None)
+    if booked is None:
+        booked = cls.bookings.filter(status__in=HELD).count()
+    offered = getattr(cls, "offered_count", None)
+    if offered is None:
+        offered = cls.waitlist_entries.filter(status="offered").count()
+    return max(cls.capacity - booked - offered, 0)
 
 
 def get_class(pk) -> StudioClass:
@@ -42,7 +54,7 @@ def to_dict(cls: StudioClass) -> dict:
         "capacity": cls.capacity,
         "creditCost": cls.credit_cost,
         "bookedCount": booked,
-        "spotsLeft": max(cls.capacity - booked, 0),
+        "spotsLeft": spots_left(cls),
         "status": cls.status,
     }
 

@@ -9,7 +9,7 @@ class Booking(models.Model):
         BOOKED = "booked"
         CANCELLED = "cancelled"  # by the member
         CLASS_CANCELLED = "class_cancelled"  # the studio cancelled the class
-        LATE_CANCELLED = "late_cancelled"  # by the member, less than 12 h before the start: no refund
+        LATE_CANCELLED = "late_cancelled"  # by the member, under 24 h before the start: 50% or no refund
         ATTENDED = "attended"
         NO_SHOW = "no_show"
 
@@ -45,7 +45,10 @@ class WaitlistEntry(models.Model):
 
     class Status(models.TextChoices):
         WAITING = "waiting"
+        OFFERED = "offered"  # holds a freed spot until offer_expires_at (spots freed within 2 h of the start)
         PROMOTED = "promoted"  # booked automatically when a spot freed up
+        ACCEPTED = "accepted"  # the member accepted an offer and was booked
+        OFFER_EXPIRED = "offer_expired"  # an offer was not accepted in time; the member left the line
         BOOKED = "booked"  # the member booked the class themselves (a spot was open)
         LEFT = "left"  # the member left the line
         CLOSED = "closed"  # the class started before a spot freed up
@@ -59,14 +62,21 @@ class WaitlistEntry(models.Model):
     booking = models.ForeignKey(Booking, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     # When the "not enough credits" email went out for this entry (sent at most once per member and class).
     short_notified_at = models.DateTimeField(null=True, blank=True)
+    offered_at = models.DateTimeField(null=True, blank=True)
+    offer_expires_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "studio_class"], condition=models.Q(status="waiting"), name="one_waiting_entry"
+                fields=["user", "studio_class"], condition=models.Q(status__in=["waiting", "offered"]),
+                name="one_open_entry",
             )
         ]
         indexes = [models.Index(fields=["studio_class", "status", "id"], name="waitlist_line")]
+
+
+# Waitlist entries still in line: waiting, or holding an open offer.
+IN_LINE = (WaitlistEntry.Status.WAITING, WaitlistEntry.Status.OFFERED)
 
 
 class Suspension(models.Model):

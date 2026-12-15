@@ -13,6 +13,7 @@ urlpatterns = [
     path("classes/<id:pk>/book", member.book_action),
     path("classes/<id:pk>/waitlist", member.join_waitlist_action),
     path("waitlist/<id:pk>/leave", member.leave_waitlist_action),
+    path("waitlist/<id:pk>/accept", member.accept_offer_action),
     path("me", member.me_page),
     path("bookings/<id:pk>/cancel", member.cancel_booking_action),
     path("packs/<id:pk>/buy", member.buy_action),

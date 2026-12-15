@@ -36,37 +36,42 @@ def _mark(api, c, bid, status):
     return api.put(f"/api/instructor/classes/{c.id}/attendance", {"bookingId": bid, "status": status}, format="json")
 
 
-# --- late cancellation -------------------------------------------------------------------------------------
+# --- refunds by notice -------------------------------------------------------------------------------------
 
 
-def test_late_cancellation_keeps_credits_but_frees_spot(now, make_class, booked, make_user, give_credits,
-                                                        client_for, outbox):
-    c = make_class(starts_at=now + timedelta(hours=11, minutes=59), capacity=1, credit_cost=2)
-    user, api, bid = booked(c)
-    waiting = make_user("member")
-    give_credits(waiting, 2)
-    assert client_for(waiting).post(f"/api/classes/{c.id}/waitlist").status_code == 201
-    outbox.clear()
-
+@pytest.mark.parametrize("notice, cost, status, refund", [
+    (timedelta(days=3), 3, "cancelled", 3),
+    (timedelta(hours=24), 3, "cancelled", 3),
+    (timedelta(hours=24) - timedelta(seconds=1), 3, "late_cancelled", 1),  # 50%, rounded down
+    (timedelta(hours=2), 4, "late_cancelled", 2),
+    (timedelta(hours=5), 1, "late_cancelled", 0),  # half of 1 rounds down to 0
+    (timedelta(hours=2) - timedelta(seconds=1), 4, "late_cancelled", 0),
+    (timedelta(minutes=1), 4, "late_cancelled", 0),
+])
+def test_refund_depends_on_notice(now, make_class, booked, outbox, notice, cost, status, refund):
+    c = make_class(starts_at=now + notice, credit_cost=cost)
+    _, api, bid = booked(c)
     r = api.delete(f"/api/bookings/{bid}")
     assert r.status_code == 200
-    assert (r.json()["status"], r.json()["refundedCredits"], r.json()["creditsPaid"]) == ("late_cancelled", 0, 2)
-    assert api.get("/api/me/credits").json()["balance"] == 0
-    assert [x["reason"] for x in api.get("/api/me/credits").json()["ledger"]] == ["booking", "test"]
+    assert (r.json()["status"], r.json()["refundedCredits"], r.json()["creditsPaid"]) == (status, refund, cost)
+    assert api.get("/api/me/credits").json()["balance"] == refund
+    reasons = [x["reason"] for x in api.get("/api/me/credits").json()["ledger"]]
+    assert reasons == (["booking_cancelled"] if refund else []) + ["booking", "test"]
     mine = api.get("/api/me/bookings").json()
-    assert [(b["status"], b["refundedCredits"]) for b in mine] == [("late_cancelled", 0)]
-    assert "không được hoàn" in outbox[0].body and outbox[0].to == [user.email]
-    # the freed spot went to the waitlist
-    assert Booking.objects.get(user=waiting, studio_class=c).status == "booked"
+    assert [(b["status"], b["refundedCredits"]) for b in mine] == [(status, refund)]
+    assert f"Đã hoàn {refund}/{cost} buổi" in outbox[-1].body
     assert api.delete(f"/api/bookings/{bid}").json()["error"]["code"] == "BOOKING_NOT_ACTIVE"
 
 
-def test_cancellation_twelve_hours_or_more_is_full_refund(now, make_class, booked):
-    c = make_class(starts_at=now + timedelta(hours=12), credit_cost=3)
+def test_late_cancellation_still_frees_spot_for_waitlist(now, make_class, booked, make_user, give_credits,
+                                                         client_for):
+    c = make_class(starts_at=now + timedelta(hours=3), capacity=1, credit_cost=2)
     _, api, bid = booked(c)
-    r = api.delete(f"/api/bookings/{bid}").json()
-    assert (r["status"], r["refundedCredits"]) == ("cancelled", 3)
-    assert api.get("/api/me/credits").json()["balance"] == 3
+    waiting = make_user("member")
+    give_credits(waiting, 2)
+    assert client_for(waiting).post(f"/api/classes/{c.id}/waitlist").status_code == 201
+    assert api.delete(f"/api/bookings/{bid}").json()["refundedCredits"] == 1
+    assert Booking.objects.get(user=waiting, studio_class=c).status == "booked"  # > 2 h: auto-booked
 
 
 def test_studio_cancellation_is_full_refund_even_when_late(now, make_class, booked, admin_api):

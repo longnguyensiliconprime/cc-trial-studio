@@ -44,9 +44,9 @@ classes/   StudioClass; admin CRUD + cancel, public listing by studio-local days
 billing/   credit packs, checkouts, append-only credit ledger, HMAC-verified idempotent payment webhook;
            fakepay.py = the stand-in external provider served at /fakepay/<checkoutId>
 bookings/  bookings with row locks (class, then member) so capacity and balance hold under concurrency;
-           waitlist.py = the line for full classes and immediate promotion when a spot frees up;
+           waitlist.py = the line for full classes and promotion (or a 30-min offer close to the start) when a spot frees up;
            attendance.py = marking attended/no_show; suspensions.py = the no-show booking ban
-jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist-closing and auto-attend jobs; run_due_jobs() is shared by the
+jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist offer-expiry and closing, and auto-attend jobs; run_due_jobs() is shared by the
            `run_worker` loop (compose service `worker`, every 30 s) and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
 ```

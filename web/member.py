@@ -59,7 +59,7 @@ def classes_page(request):
     now = clock.now()
     items = []
     for c in rows:
-        it = {"c": c, "time": clock.format_vi(c.starts_at), "spots": max(c.capacity - c.booked_count, 0),
+        it = {"c": c, "time": clock.format_vi(c.starts_at), "spots": classes.spots_left(c),
               "mine": c.id in mine, "past": c.starts_at <= now, "waiting": waiting.get(c.id)}
         open_ = c.status == "scheduled" and not it["past"]
         it["can_wait"] = open_ and it["spots"] == 0 and not (it["mine"] or it["waiting"])
@@ -91,6 +91,13 @@ def join_waitlist_action(request, pk):
 
 @require_POST
 @role_required("member", back="/me")
+def accept_offer_action(request, pk):
+    return act(request, lambda: waitlist.accept(request.user, pk),
+               lambda b: f"Đã nhận chỗ trong lớp \"{b.studio_class.title}\".", "/me")
+
+
+@require_POST
+@role_required("member", back="/me")
 def leave_waitlist_action(request, pk):
     return act(request, lambda: waitlist.leave(request.user, pk), "Đã rời danh sách chờ.", "/me")
 
@@ -99,24 +106,29 @@ REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled
            "class_cancelled": "Lớp bị hủy (hoàn)"}
 
 
-STATUS_LABELS = {"booked": "Đã đặt", "cancelled": "Đã hủy", "late_cancelled": "Hủy muộn (không hoàn buổi)",
+STATUS_LABELS = {"booked": "Đã đặt", "cancelled": "Đã hủy", "late_cancelled": "Hủy muộn",
                  "class_cancelled": "Lớp bị hủy", "attended": "Đã tham gia", "no_show": "Vắng mặt"}
 
 
 @role_required("member")
 def me_page(request):
     now = clock.now()
-    rows = [{"b": b, "time": clock.format_vi(b.studio_class.starts_at),
-             "status": STATUS_LABELS.get(b.status, b.status),
-             "cancellable": b.status == "booked" and b.studio_class.starts_at > now,
-             "late": bookings.is_late_cancel(b.studio_class, now)}
-            for b in bookings.bookings_for(request.user)]
+    confirming = request.GET.get("cancel", "")
+    rows = []
+    for b in bookings.bookings_for(request.user):
+        r = {"b": b, "time": clock.format_vi(b.studio_class.starts_at), "status": STATUS_LABELS.get(b.status, b.status),
+             "cancellable": b.status == "booked" and b.studio_class.starts_at > now}
+        if r["cancellable"] and confirming == str(b.id):
+            r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now)
+        rows.append(r)
     suspension = suspensions.active(request.user.id, now)
     ctx = {
         "suspended_until": clock.format_vi(suspension.until) if suspension else None,
         "credits": billing.credits_for(request.user),
         "bookings": rows,
-        "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at)}
+        "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at),
+                      "offer_until": clock.format_vi(e.offer_expires_at) if e.status == "offered" else None,
+                      "offer_open": e.status == "offered" and e.offer_expires_at > now}
                      for e in waitlist.entries_for(request.user)],
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in CreditPack.objects.filter(active=True)
                   .order_by("price_vnd", "id")],
@@ -130,8 +142,7 @@ def me_page(request):
 @role_required("member", back="/me")
 def cancel_booking_action(request, pk):
     return act(request, lambda: bookings.cancel_booking(request.user, pk),
-               lambda b: f"Đã hủy đặt lớp, hoàn {b.refunded_credits} buổi." if b.status == "cancelled"
-               else "Đã hủy đặt lớp. Hủy muộn (dưới 12 giờ trước giờ học) nên không được hoàn buổi.", "/me")
+               lambda b: f"Đã hủy đặt lớp, hoàn {b.refunded_credits}/{b.credits_paid} buổi.", "/me")
 
 
 @require_POST

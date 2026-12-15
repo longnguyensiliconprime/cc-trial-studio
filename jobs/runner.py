@@ -3,12 +3,18 @@
 import logging
 
 from core import clock
-from jobs.tasks import auto_mark_attended, close_started_waitlists, expire_checkouts, send_reminders
+from jobs.tasks import (
+    auto_mark_attended,
+    close_started_waitlists,
+    expire_checkouts,
+    expire_waitlist_offers,
+    send_reminders,
+)
 
 log = logging.getLogger(__name__)
 
 # Each job is a callable(now) -> int (items handled); all run on every tick.
-JOBS = [expire_checkouts, send_reminders, close_started_waitlists, auto_mark_attended]
+JOBS = [expire_checkouts, send_reminders, expire_waitlist_offers, close_started_waitlists, auto_mark_attended]
 
 
 def run_due_jobs() -> int:

@@ -14,12 +14,19 @@ from core import clock, emails
 from core.errors import ApiError
 
 BOOKED = Booking.Status.BOOKED
-# A member cancelling less than this long before the start gets no refund.
-LATE_CANCEL_BEFORE = timedelta(hours=12)
+# Member cancellation refunds by notice: >= 24 h -> 100%, >= 2 h -> 50% (rounded down), under 2 h -> nothing.
+FULL_REFUND_NOTICE = timedelta(hours=24)
+HALF_REFUND_NOTICE = timedelta(hours=2)
 
 
-def is_late_cancel(cls, now) -> bool:
-    return cls.starts_at - now < LATE_CANCEL_BEFORE
+def refund_for(cls, credits_paid: int, now) -> int:
+    """Credits a member gets back for cancelling now."""
+    notice = cls.starts_at - now
+    if notice >= FULL_REFUND_NOTICE:
+        return credits_paid
+    if notice >= HALF_REFUND_NOTICE:
+        return credits_paid // 2
+    return 0
 
 
 def _not_found():
@@ -49,6 +56,11 @@ def active_count(cls) -> int:
     return Booking.objects.filter(studio_class=cls, status__in=HELD).count()
 
 
+def taken(cls) -> int:
+    """Spots in use: bookings holding one plus open waitlist offers."""
+    return active_count(cls) + waitlist.offers_open(cls.id)
+
+
 def check_bookable(cls, now) -> None:
     if cls.status == StudioClass.Status.CANCELLED:
         raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
@@ -74,7 +86,7 @@ def book(user, class_id) -> Booking:
         if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
             raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
         suspensions.check_can_book(user.id, now)
-        if active_count(cls) >= cls.capacity:
+        if taken(cls) >= cls.capacity:
             raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
         booking = Booking.objects.create(user=user, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
         adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
@@ -97,23 +109,23 @@ def cancel_booking(user, booking_id) -> Booking:
         if cls.starts_at <= now:
             raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
         waitlist.lock_members(cls, also=[user.id])
-        late = is_late_cancel(cls, now)
+        refund = refund_for(cls, booking.credits_paid, now)
+        late = cls.starts_at - now < FULL_REFUND_NOTICE
         booking.status = Booking.Status.LATE_CANCELLED if late else Booking.Status.CANCELLED
         booking.cancelled_at = now
-        booking.refunded_credits = 0 if late else booking.credits_paid
+        booking.refunded_credits = refund
         booking.save(update_fields=["status", "cancelled_at", "refunded_credits"])
         if booking.refunded_credits:
             adjust_balance(user.id, booking.refunded_credits, "booking_cancelled", f"booking:{booking.id}")
         notices = waitlist.promote(cls)
-    refund = (
-        "Bạn hủy muộn (dưới 12 giờ trước giờ học) nên buổi tập không được hoàn lại."
-        if late else f"Đã hoàn {booking.refunded_credits} buổi vào tài khoản."
-    )
+    refund_line = f"Đã hoàn {refund}/{booking.credits_paid} buổi vào tài khoản."
+    if late:
+        refund_line += " (Hủy dưới 24 giờ trước giờ học: hoàn 50%; dưới 2 giờ: không hoàn.)"
     emails.send_quietly(
         user.email,
         "Đã hủy đặt lớp",
         f"Xin chào {user.full_name},\n\nBạn đã hủy lớp \"{cls.title}\" ({clock.format_vi(cls.starts_at)}).\n"
-        f"{refund}\n\nStudio",
+        f"{refund_line}\n\nStudio",
     )
     waitlist.send(notices)
     return Booking.objects.select_related("studio_class__instructor").get(pk=booking.pk)

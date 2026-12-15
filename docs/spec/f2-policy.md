@@ -1,12 +1,17 @@
 # F2 — Cancellation policy, attendance and no-shows
 
-Issue #7. Extends [v1](v1.md) and [F1](f1-waitlist.md); choices the issue leaves open are in
-[decisions.md](../decisions.md#cancellation-policy-attendance-and-no-shows).
+Issue #7, plus the studio owner's later change to refunds and to F1 (see "Refunds by notice" here and
+"Offers close to the start" in [F1](f1-waitlist.md)). Extends [v1](v1.md) and [F1](f1-waitlist.md); choices
+the issue leaves open are in [decisions.md](../decisions.md#cancellation-policy-attendance-and-no-shows).
 
-## Late cancellation
-- A member cancelling (`DELETE /api/bookings/{id}`) **less than 12 hours** before `startsAt` gets no refund:
-  the booking becomes `late_cancelled` with `refundedCredits: 0`. The spot is freed and waitlist promotion
-  still happens. 12 hours or more before the start: `cancelled`, full refund.
+## Refunds by notice
+(Replaces the issue's original point 1, "no refund under 12 hours".)
+- A member cancelling (`DELETE /api/bookings/{id}`) gets back, by notice = `startsAt − now`:
+  - at least 24 hours → 100%: status `cancelled`;
+  - at least 2 hours and under 24 hours → 50% of the credits paid, rounded down to a whole credit
+    (1 credit → 0): status `late_cancelled`;
+  - under 2 hours → nothing: status `late_cancelled`.
+  The amount is in `refundedCredits`. The spot is freed and the waitlist moves on in every case.
 - Studio cancellations (`POST /api/admin/classes/{id}/cancel`) stay a full refund (`class_cancelled`).
 
 ## Attendance
@@ -35,5 +40,7 @@ Issue #7. Extends [v1](v1.md) and [F1](f1-waitlist.md); choices the issue leaves
 ## Web UI
 - `/instructor`: every `roster-row` has `btn-mark-attended` and `btn-mark-noshow` while the window is open;
   classes stay on the page until 24 hours after their end.
-- `/me`: `booking-status` per booking (with `data-status`); `suspension-banner` while suspended; the cancel
-  button warns when the cancellation would be late.
+- `/me`: `booking-status` per booking (with `data-status`); `suspension-banner` while suspended.
+- Cancelling is two steps: `btn-cancel-booking` opens the confirmation (`/me?cancel={bookingId}`), which shows
+  the refund that applies right now in `cancel-refund-preview` (`data-refund` = credits) with
+  `btn-confirm-cancel` and `btn-keep-booking`. The server recomputes the refund when the cancellation is confirmed.

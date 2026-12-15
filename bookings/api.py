@@ -41,6 +41,13 @@ class WaitlistEntryView(APIView):
         return Response(waitlist.to_dict(waitlist.leave(request.user, pk)))
 
 
+class AcceptOfferView(APIView):
+    permission_classes = [IsMember]
+
+    def post(self, request, pk):
+        return Response(services.to_dict(waitlist.accept(request.user, pk)), status=201)
+
+
 class MyWaitlistView(APIView):
     permission_classes = [IsMember]
 

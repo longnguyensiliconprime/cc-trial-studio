@@ -9,7 +9,7 @@ from django.db.models import Exists, OuterRef
 from billing.models import Checkout
 from bookings.attendance import auto_attend
 from bookings.models import Booking
-from bookings.waitlist import close_started
+from bookings.waitlist import close_started, expire_offers
 from classes.models import StudioClass
 from core import clock, emails
 
@@ -91,3 +91,8 @@ def close_started_waitlists(now) -> int:
 def auto_mark_attended(now) -> int:
     """Bookings still unmarked 24 hours after their class ended count as attended."""
     return auto_attend(now)
+
+
+def expire_waitlist_offers(now) -> int:
+    """Offers not accepted within 30 minutes pass to the next member in line."""
+    return expire_offers(now)
