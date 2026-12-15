@@ -31,7 +31,8 @@ def test_clock_override_roundtrip(client):
     assert clock.iso(clock.now()) == "2026-03-13T07:00:00+07:00"
     client.post("/__test/clock", {"now": None}, content_type="application/json")
     assert clock.now().year >= 2026 and clock.iso(clock.now()) != "2026-03-13T07:00:00+07:00"
-    for bad in ("2026-03-13T07:00:00", "2026-13-40T07:00:00+07:00", "nope", 5):
+    for bad in ("2026-03-13T07:00:00", "2026-13-40T07:00:00+07:00", "nope", 5,
+                "9999-12-31T23:59:00+07:00", "0001-01-01T00:00:00+07:00"):
         r = client.post("/__test/clock", {"now": bad}, content_type="application/json")
         assert r.status_code == 422 and r.json()["error"]["fields"] == {"now": "ISO-8601 datetime with offset required"}
 

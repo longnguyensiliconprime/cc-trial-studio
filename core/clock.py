@@ -1,12 +1,17 @@
 """The app's clock. Every business rule and job must use now() instead of timezone.now()."""
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.utils import timezone
 
 from core.models import ClockOverride
+
+# Dates the app accepts from users (clock override, class times, listing ranges). The margin to Python's
+# date limits (years 1..9999) keeps every "± minutes/days" computation from overflowing.
+MIN_DATE = date(1970, 1, 1)
+MAX_DATE = date(9000, 12, 31)
 
 WEEKDAYS_VI = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
 
@@ -17,6 +22,11 @@ def now() -> datetime:
         if override is not None:
             return override
     return timezone.now()
+
+
+def supported(value: date | datetime) -> bool:
+    day = value.date() if isinstance(value, datetime) else value
+    return MIN_DATE <= day <= MAX_DATE
 
 
 def set_override(value: datetime | None) -> None:

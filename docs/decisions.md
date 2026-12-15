@@ -38,6 +38,9 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
 - **Input bounds.** JSON integers default to 0…2³¹−1 (the Postgres `integer` range) unless a field sets its own
   range (`priceVnd` ≤ 10¹² VND, webhook `amountVnd` ≤ 2⁶³−1). Impossible ISO dates (month 13) are a 422.
   Ids in URL paths are at most 18 digits; longer ones are a 404 from the router.
+- **Supported dates:** 1970-01-01 … 9000-12-31 for the test clock, class `startsAt` and listing `from`/`to`
+  (422 outside; the `/classes` page falls back to the current week). The margin to Python's year-9999 limit
+  keeps all "± minutes/days" arithmetic safe.
 
 ## Classes
 - `startsAt` must carry a UTC offset (422 otherwise); responses render times with the studio's offset.

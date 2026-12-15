@@ -56,7 +56,7 @@ def test_clock(request):
         value = parse_datetime(raw) if isinstance(raw, str) else None
     except ValueError:  # well-formed but impossible, e.g. month 13
         value = None
-    if value is None or value.tzinfo is None:
+    if value is None or value.tzinfo is None or not clock.supported(value):
         return JsonResponse(
             {"error": {"code": "VALIDATION_ERROR", "message": "Dữ liệu không hợp lệ.",
                        "fields": {"now": "ISO-8601 datetime with offset required"}}},

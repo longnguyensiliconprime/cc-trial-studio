@@ -60,3 +60,30 @@ def test_huge_ids_in_web_paths_are_404(client, member):
     client.force_login(member)
     assert client.post(f"/classes/{BIG}/book").status_code == 404
     assert client.post(f"/bookings/{10**17}/cancel", follow=True).status_code == 200  # in range: toast, not 500
+
+
+@pytest.mark.parametrize("query", [
+    "from=9999-12-31", "from=9999-12-31&to=9999-12-31", "from=0001-01-01&to=0001-01-02",
+    "from=2026-01-01&to=9999-12-31", "from=1969-12-31&to=1970-01-01",
+])
+def test_listing_dates_near_calendar_limits(api, query):
+    r = api.get(f"/api/classes?{query}")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert set(r.json()["error"]["fields"]) <= {"from", "to"}
+
+
+def test_listing_at_supported_edges(api):
+    assert api.get("/api/classes?from=9000-12-25").status_code == 200  # default to = +6 days, still in range
+    assert api.get("/api/classes?from=1970-01-01&to=1970-01-02").json() == []
+
+
+@pytest.mark.parametrize("starts", ["9999-12-31T23:00:00+07:00", "0001-01-01T00:00:00+07:00"])
+def test_class_time_near_calendar_limits(admin_api, instructor, starts):
+    r = admin_api.post("/api/admin/classes", CLASS | {"instructorId": instructor.id, "startsAt": starts}, format="json")
+    assert r.status_code == 422 and "startsAt" in r.json()["error"]["fields"]
+
+
+@pytest.mark.parametrize("start", ["9999-12-30", "9999-12-31", "0001-01-03", "0001-01-01"])
+def test_web_schedule_near_calendar_limits_falls_back_to_this_week(client, start):
+    r = client.get(f"/classes?from={start}")
+    assert r.status_code == 200 and b'data-testid="btn-next-week"' in r.content

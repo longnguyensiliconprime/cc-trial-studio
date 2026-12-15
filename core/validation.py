@@ -4,10 +4,12 @@ from datetime import date
 
 from django.utils.dateparse import parse_datetime
 
+from core import clock
 from core.errors import validation_error
 
 INT_MAX = 2**31 - 1  # Postgres integer; the default upper bound so oversized numbers are a 422, not a DB error
 BIGINT_MAX = 2**63 - 1
+_OUT_OF_RANGE = f"Ngày phải trong khoảng {clock.MIN_DATE:%d/%m/%Y}–{clock.MAX_DATE:%d/%m/%Y}."
 
 
 class Fields:
@@ -56,6 +58,8 @@ class Fields:
             dt = None
         if dt is None or dt.tzinfo is None:
             return self.error(key, "Cần thời điểm ISO-8601 kèm múi giờ.")
+        if not clock.supported(dt):
+            return self.error(key, _OUT_OF_RANGE)
         self.out[attr] = dt
 
     def check(self) -> dict:
@@ -67,7 +71,11 @@ class Fields:
 def parse_day(value, key) -> date:
     if isinstance(value, str) and len(value) == 10:
         try:
-            return date.fromisoformat(value)
+            day = date.fromisoformat(value)
         except ValueError:
             pass
+        else:
+            if clock.supported(day):
+                return day
+            raise validation_error({key: _OUT_OF_RANGE})
     raise validation_error({key: "Cần ngày dạng YYYY-MM-DD."})
