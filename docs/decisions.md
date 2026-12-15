@@ -70,3 +70,25 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
 - Cancelling a booking that is not active → 409 `BOOKING_NOT_ACTIVE`. Booking returns 201, cancel 200 with
   the booking. A member can re-book a class after cancelling.
 - Booking statuses: `booked`, `cancelled` (by the member), `class_cancelled` (by the studio).
+
+## Background jobs and email
+- `jobs/runner.py` lists the job functions (`expire_checkouts`, `send_reminders`); each takes the app's "now"
+  and returns how many items it handled. `run_worker` runs them all every 30 s (`--once` for a single tick);
+  `/__test/jobs/run` calls the same `run_due_jobs()` and reports how many jobs did work.
+- **Reminder window:** a booking is reminded when its class starts between 23h55m and 24h05m from now.
+  A tick that misses the window (worker down for >10 min) does not send late reminders. `reminder_sent_at` on
+  the booking guarantees one reminder; rows are claimed with `SELECT … FOR UPDATE SKIP LOCKED`, so the worker
+  and the test hook can run concurrently. The reminder email is sent before the row is marked, inside the
+  same transaction: if SMTP fails, the row stays unmarked and the next tick retries.
+- Checkout expiry: pending checkouts whose `expires_at` (created + 30 min) has passed become `expired`.
+- The worker waits for the app to be healthy (so migrations are applied) before starting.
+
+## Web UI
+- Pages use the same services as the API and show results as Django messages rendered as
+  `toast-success` / `toast-error`. `/classes?from=YYYY-MM-DD` shows 7 days starting at `from` (default: today);
+  the week buttons move by 7 days.
+- `/admin`: the class form uses `datetime-local`, interpreted in `STUDIO_TIMEZONE`; `?edit=<id>` edits a class.
+  It also has the packs form (activate/deactivate) and an instructor invite form. Extra test ids beyond the
+  spec: `btn-save-pack`, `input-pack-*`, `admin-pack-row`, `btn-edit-class`, `btn-delete-class`,
+  `input-instructor-*`, `btn-invite-instructor`, `instructor-class-row`.
+- Django's own admin site is not enabled.

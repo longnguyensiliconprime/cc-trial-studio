@@ -1,0 +1,16 @@
+{% extends "web/base.html" %}
+{% block title %}Lớp của tôi{% endblock %}
+{% block content %}
+<h1>Lớp sắp tới của tôi</h1>
+{% for it in items %}
+<div class="card" data-testid="instructor-class-row" data-class-id="{{ it.c.id }}">
+  <strong data-testid="class-title">{{ it.c.title }}</strong>{% if it.c.status == "cancelled" %} <span class="muted">· Đã hủy</span>{% endif %}
+  <div data-testid="class-time">{{ it.time }}</div>
+  <div class="muted">{{ it.c.duration_minutes }} phút · {{ it.c.booked_count }}/{{ it.c.capacity }} học viên</div>
+  <ul>
+    {% for r in it.roster %}<li data-testid="roster-row">{{ r.fullName }} <span class="muted">· {{ r.email }}</span></li>
+    {% empty %}<li class="muted">Chưa có học viên đặt chỗ.</li>{% endfor %}
+  </ul>
+</div>
+{% empty %}<p class="muted">Bạn chưa có lớp nào sắp tới.</p>{% endfor %}
+{% endblock %}
