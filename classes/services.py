@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta
 
+from django.db import transaction
 from django.db.models import Count, Q
 
 from accounts.models import User
@@ -70,22 +71,37 @@ def create_class(data) -> StudioClass:
     return get_class(cls.pk)
 
 
+def _lock(pk) -> StudioClass:
+    """Lock the class row, the same lock bookings.services.book takes, so checks below can't race a booking."""
+    cls = StudioClass.objects.select_for_update().filter(pk=pk).first()
+    if cls is None:
+        raise ApiError(404, "NOT_FOUND", "Không tìm thấy lớp học.")
+    return cls
+
+
+def _active_bookings(cls) -> int:
+    return cls.bookings.filter(status="booked").count()
+
+
 def update_class(pk, data) -> StudioClass:
     values = _validate(data, partial=True)
-    cls = get_class(pk)
-    if cls.status == StudioClass.Status.CANCELLED:
-        raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
-    if values.get("capacity", cls.capacity) < cls.booked_count:
-        raise validation_error({"capacity": f"Đã có {cls.booked_count} người đặt."})
-    StudioClass.objects.filter(pk=pk).update(**values)
+    with transaction.atomic():
+        cls = _lock(pk)
+        if cls.status == StudioClass.Status.CANCELLED:
+            raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
+        booked = _active_bookings(cls)
+        if values.get("capacity", cls.capacity) < booked:
+            raise validation_error({"capacity": f"Đã có {booked} người đặt."})
+        StudioClass.objects.filter(pk=pk).update(**values)
     return get_class(pk)
 
 
 def delete_class(pk) -> None:
-    cls = get_class(pk)
-    if cls.booked_count:
-        raise ApiError(409, "CLASS_HAS_BOOKINGS", "Lớp đã có người đặt; hãy hủy lớp thay vì xóa.")
-    cls.delete()
+    with transaction.atomic():
+        cls = _lock(pk)
+        if _active_bookings(cls):
+            raise ApiError(409, "CLASS_HAS_BOOKINGS", "Lớp đã có người đặt; hãy hủy lớp thay vì xóa.")
+        cls.delete()
 
 
 def day_range(day_from, day_to) -> tuple[datetime, datetime]:

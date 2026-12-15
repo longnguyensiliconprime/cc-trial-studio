@@ -13,9 +13,15 @@ def test_healthz(client):
 def test_hooks_404_when_disabled(client, settings):
     settings.TEST_HOOKS = False
     for p in ("/__test/reset", "/__test/clock", "/__test/jobs/run"):
-        r = client.post(p, "{}", content_type="application/json")
-        assert r.status_code == 404
-        assert r.json()["error"]["code"] == "NOT_FOUND"
+        for r in (client.post(p, "{}", content_type="application/json"), client.get(p),
+                  client.put(p, "{}", content_type="application/json"), client.delete(p)):
+            assert r.status_code == 404, p
+            assert r.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.django_db
+def test_hooks_post_only_when_enabled(client):
+    assert client.get("/__test/reset").status_code == 405
 
 
 @pytest.mark.django_db
@@ -25,8 +31,9 @@ def test_clock_override_roundtrip(client):
     assert clock.iso(clock.now()) == "2026-03-13T07:00:00+07:00"
     client.post("/__test/clock", {"now": None}, content_type="application/json")
     assert clock.now().year >= 2026 and clock.iso(clock.now()) != "2026-03-13T07:00:00+07:00"
-    r = client.post("/__test/clock", {"now": "2026-03-13T07:00:00"}, content_type="application/json")
-    assert r.status_code == 422
+    for bad in ("2026-03-13T07:00:00", "2026-13-40T07:00:00+07:00", "nope", 5):
+        r = client.post("/__test/clock", {"now": bad}, content_type="application/json")
+        assert r.status_code == 422 and r.json()["error"]["fields"] == {"now": "ISO-8601 datetime with offset required"}
 
 
 @pytest.mark.django_db(transaction=True)

@@ -142,3 +142,66 @@ def test_web_book_and_cancel(client, member, make_class, give_credits):
     bid = member.bookings.get().id
     r = client.post(f"/bookings/{bid}/cancel", follow=True)
     assert b'data-testid="toast-success"' in r.content and b'data-testid="credit-balance">2<' in r.content
+
+
+def _book_during(monkeypatch, target, attr, admin_action, member, cls_id):
+    """Run admin_action; once it has passed its booking check (inside `target.attr`), a member tries to book."""
+    from bookings.services import book
+
+    checked, outcome = threading.Event(), {}
+    original = getattr(target, attr)
+
+    def slow(*args, **kwargs):
+        checked.set()
+        threading.Event().wait(0.5)  # give the booking thread time to hit the class lock
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(target, attr, slow)
+
+    def booker(_):
+        checked.wait(5)
+        try:
+            outcome["booking"] = book(member, cls_id).id
+        except Exception as e:  # noqa: BLE001
+            outcome["error"] = getattr(e, "code", repr(e))
+
+    def admin(_):
+        try:
+            admin_action()
+        except Exception as e:  # noqa: BLE001
+            outcome["admin_error"] = getattr(e, "code", repr(e))
+
+    _race(2, lambda i: (admin, booker)[i](i))
+    return outcome
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delete_class_cannot_race_a_booking(monkeypatch, member, make_class, give_credits):
+    from bookings.models import Booking
+    from classes import services
+    from classes.models import StudioClass
+
+    c = make_class(credit_cost=2, capacity=5)
+    give_credits(member, 5)
+    out = _book_during(monkeypatch, StudioClass, "delete", lambda: services.delete_class(c.id), member, c.id)
+    member.refresh_from_db()
+    # The delete won the lock: the booking sees no class and charges nothing.
+    assert out == {"error": "NOT_FOUND"} and member.credit_balance == 5
+    assert not Booking.objects.exists() and not StudioClass.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_capacity_change_cannot_race_a_booking(monkeypatch, member, make_user, make_class, give_credits, client_for):
+    from django.db.models import QuerySet
+
+    from classes import services
+
+    c = make_class(capacity=2)
+    first = make_user("member")
+    give_credits(first, 1)
+    give_credits(member, 1)
+    assert client_for(first).post(f"/api/classes/{c.id}/bookings").status_code == 201
+    out = _book_during(monkeypatch, QuerySet, "update", lambda: services.update_class(c.id, {"capacity": 1}),
+                       member, c.id)
+    c.refresh_from_db()
+    assert out == {"error": "CLASS_FULL"} and c.capacity == 1 and c.bookings.filter(status="booked").count() == 1
