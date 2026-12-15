@@ -26,6 +26,14 @@
         {% if it.mine %}Đã đặt{% elif it.c.status == "cancelled" %}Đã hủy{% elif it.past %}Đã bắt đầu{% elif it.spots == 0 %}Hết chỗ{% else %}Đặt lớp{% endif %}
       </button>
     </form>
+    {% if it.waiting %}
+    <span class="muted" data-testid="waitlist-status">Đang chờ · vị trí {{ it.waiting }}</span>
+    {% elif it.can_wait %}
+    <form method="post" action="/classes/{{ it.c.id }}/waitlist">{% csrf_token %}
+      <input type="hidden" name="back" value="{{ request.get_full_path }}">
+      <button class="secondary" type="submit" data-testid="btn-join-waitlist">Vào danh sách chờ</button>
+    </form>
+    {% endif %}
   </div>
 </div>
 {% empty %}

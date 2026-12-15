@@ -8,6 +8,7 @@ from django.db.models import Exists, OuterRef
 
 from billing.models import Checkout
 from bookings.models import Booking
+from bookings.waitlist import close_started
 from classes.models import StudioClass
 from core import clock, emails
 
@@ -79,3 +80,8 @@ def expire_checkouts(now) -> int:
     if n:
         log.info("expired %s checkouts", n)
     return n
+
+
+def close_started_waitlists(now) -> int:
+    """Close the waitlist of every class that has started; each member left in line gets one email."""
+    return close_started(now)

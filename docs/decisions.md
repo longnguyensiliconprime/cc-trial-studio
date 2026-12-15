@@ -78,8 +78,35 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   the booking. A member can re-book a class after cancelling.
 - Booking statuses: `booked`, `cancelled` (by the member), `class_cancelled` (by the studio).
 
+## Waitlist
+(Feature F1, [spec](spec/f1-waitlist.md).)
+- **Model.** `bookings.WaitlistEntry` with status `waiting`, `promoted` (booked automatically), `booked` (the
+  member booked a free spot themselves), `left`, `closed` (class started), `class_cancelled`. A partial unique
+  index allows one `waiting` entry per member and class. The line is ordered by entry id (join order); a
+  member who leaves and rejoins goes to the back.
+- **Join checks**, in order: cancelled → started → already booked → already waitlisted → not full.
+  Joining needs no credits.
+- **Locking.** Join, leave, booking, cancelling and capacity changes all take the class row lock first, so
+  changes to one class's line are serialized and a freed spot goes to exactly one member. A freeing action
+  then locks the rows of the cancelling member and of everyone in line in id order before touching balances,
+  so two cancellations on different classes whose members wait for each other's class cannot deadlock.
+  Class cancellation likewise locks its members in id order.
+- **Skipped members** (not enough credits) keep their place. The "Không đủ credit để nhận chỗ" email is
+  sent once per member and class, even if they leave and rejoin. A spot that nobody in line can pay for
+  stays open and can be booked normally by anyone; a waiting member who books it leaves the line (`booked`).
+  Promotion is only triggered by a freeing action, not by a member buying credits later.
+- **No promotion** after the class has started or for a cancelled class. Cancelling a class closes its line
+  (`class_cancelled`) without an extra email (nobody on the line paid anything).
+- **Closing at start** is the job `close_started_waitlists` (same runner as the others): every `waiting`
+  entry whose class has started is closed and emailed once; like reminders, the email is sent inside the
+  entry's transaction, so an SMTP failure leaves it open for the next tick.
+- Emails sent by a promotion go out after the freeing action commits; the cancelling member's own
+  cancellation email is sent first.
+- Waitlist test ids beyond the issue: `waitlist-status` (on `/classes`), `waitlist-row` (on `/me` and
+  `/instructor`).
+
 ## Background jobs and email
-- `jobs/runner.py` lists the job functions (`expire_checkouts`, `send_reminders`); each takes the app's "now"
+- `jobs/runner.py` lists the job functions (`expire_checkouts`, `send_reminders`, `close_started_waitlists`); each takes the app's "now"
   and returns how many items it handled. `run_worker` runs them all every 30 s (`--once` for a single tick);
   `/__test/jobs/run` calls the same `run_due_jobs()` and reports how many jobs did work.
 - **Reminder window:** a booking is reminded when its class starts between 23h55m and 24h05m from now.

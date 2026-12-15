@@ -26,6 +26,22 @@
 <p class="muted">Bạn chưa đặt lớp nào. <a href="/classes">Xem lịch lớp</a></p>
 {% endfor %}
 
+{% if waitlist %}
+<h2>Danh sách chờ</h2>
+{% for w in waitlist %}
+<div class="card row" data-testid="waitlist-row" data-entry-id="{{ w.e.id }}">
+  <div>
+    <strong>{{ w.e.studio_class.title }}</strong>
+    <div>{{ w.time }}</div>
+    <div class="muted">Vị trí <span data-testid="waitlist-position">{{ w.position }}</span>
+      · cần {{ w.e.studio_class.credit_cost }} buổi khi có chỗ</div>
+  </div>
+  <form method="post" action="/waitlist/{{ w.e.id }}/leave">{% csrf_token %}
+    <button class="secondary" type="submit" data-testid="btn-leave-waitlist">Rời danh sách chờ</button></form>
+</div>
+{% endfor %}
+{% endif %}
+
 <h2>Mua gói buổi tập</h2>
 {% for it in packs %}
 <div class="card row" data-testid="pack-row" data-pack-id="{{ it.p.id }}">
