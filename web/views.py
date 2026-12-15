@@ -6,7 +6,7 @@ from django.views.decorators.http import require_POST
 from accounts import services
 from core.errors import ApiError
 
-HOME_BY_ROLE = {"admin": "/admin", "instructor": "/instructor", "member": "/"}
+HOME_BY_ROLE = {"admin": "/admin", "instructor": "/instructor", "member": "/classes"}
 
 
 def _form(request, heading, submit, fields, error=None, **extra):

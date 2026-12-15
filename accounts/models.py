@@ -29,10 +29,15 @@ class User(AbstractBaseUser):
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.MEMBER)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Cached sum of billing.CreditLedger; only changed under SELECT ... FOR UPDATE (billing.services).
+    credit_balance = models.IntegerField(default=0)
 
     objects = UserManager()
     USERNAME_FIELD = "email"
     EMAIL_FIELD = "email"
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(credit_balance__gte=0), name="credit_balance_gte_0")]
 
     def to_dict(self) -> dict:
         return {"id": self.id, "email": self.email, "fullName": self.full_name, "role": self.role}

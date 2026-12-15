@@ -31,6 +31,9 @@ INSTALLED_APPS = [
     "rest_framework",
     "core",
     "accounts",
+    "classes",
+    "billing",
+    "bookings",
     "web",
 ]
 

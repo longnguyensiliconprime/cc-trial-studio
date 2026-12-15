@@ -37,6 +37,10 @@ core/      app clock (DB-backed test override), error shape, Bearer auth + role 
            SMTP email helper, /healthz and /__test/* hooks
 accounts/  User (role admin|instructor|member), auth tokens, one-use set-password links;
            register/login/logout/me, password reset, admin-created instructors
+classes/   StudioClass; admin CRUD + cancel, public listing by studio-local days, instructor roster
+billing/   credit packs, checkouts, append-only credit ledger, HMAC-verified idempotent payment webhook;
+           fakepay.py = the stand-in external provider served at /fakepay/<checkoutId>
+bookings/  bookings with row locks (class, then member) so capacity and balance hold under concurrency
 jobs/      background job registry; run_due_jobs() is shared by the worker and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
 ```

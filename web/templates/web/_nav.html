@@ -1,3 +1,4 @@
+<a href="/classes">Lịch lớp</a>
 {% if user.is_authenticated %}
   {% if user.role == "admin" %}<a href="/admin">Quản trị</a>{% endif %}
   {% if user.role == "instructor" %}<a href="/instructor">Lớp của tôi</a>{% endif %}
