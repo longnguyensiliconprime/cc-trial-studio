@@ -55,14 +55,19 @@ def classes_page(request):
     mine, waiting = set(), {}
     if request.user.is_authenticated and request.user.role == "member":
         mine = set(Booking.objects.filter(user=request.user, status__in=HELD).values_list("studio_class_id", flat=True))
-        waiting = {e.studio_class_id: waitlist.position(e) for e in waitlist.entries_for(request.user)}
+        waiting = {e.studio_class_id: e for e in waitlist.entries_for(request.user)}  # waiting or offered
     now = clock.now()
     items = []
     for c in rows:
         it = {"c": c, "time": clock.format_vi(c.starts_at), "spots": classes.spots_left(c),
-              "mine": c.id in mine, "past": c.starts_at <= now, "waiting": waiting.get(c.id)}
+              "mine": c.id in mine, "past": c.starts_at <= now, "entry": waiting.get(c.id)}
+        e = it["entry"]
+        if e is not None:
+            it["position"] = waitlist.position(e)
+            it["offer_until"] = clock.format_vi(e.offer_expires_at) if e.status == "offered" else None
+            it["offer_open"] = e.status == "offered" and e.offer_expires_at > now
         open_ = c.status == "scheduled" and not it["past"]
-        it["can_wait"] = open_ and it["spots"] == 0 and not (it["mine"] or it["waiting"])
+        it["can_wait"] = open_ and it["spots"] == 0 and not (it["mine"] or e)
         items.append(it)
     ctx = {
         "items": items, "start": start, "end": end,
@@ -92,8 +97,10 @@ def join_waitlist_action(request, pk):
 @require_POST
 @role_required("member", back="/me")
 def accept_offer_action(request, pk):
+    back = request.POST.get("back") or "/me"
+    back = back if back.startswith("/") and not back.startswith("//") else "/me"
     return act(request, lambda: waitlist.accept(request.user, pk),
-               lambda b: f"Đã nhận chỗ trong lớp \"{b.studio_class.title}\".", "/me")
+               lambda b: f"Đã nhận chỗ trong lớp \"{b.studio_class.title}\".", back)
 
 
 @require_POST

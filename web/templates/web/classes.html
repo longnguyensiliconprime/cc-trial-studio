@@ -22,12 +22,20 @@
     <form method="post" action="/classes/{{ it.c.id }}/book">{% csrf_token %}
       <input type="hidden" name="back" value="{{ request.get_full_path }}">
       <button type="submit" data-testid="btn-book"
-        {% if it.c.status == "cancelled" or it.past %}disabled{% endif %}>
-        {% if it.mine %}Đã đặt{% elif it.c.status == "cancelled" %}Đã hủy{% elif it.past %}Đã bắt đầu{% elif it.spots == 0 %}Hết chỗ{% else %}Đặt lớp{% endif %}
+        {% if it.c.status == "cancelled" or it.past or it.offer_until %}disabled{% endif %}>
+        {% if it.mine %}Đã đặt{% elif it.c.status == "cancelled" %}Đã hủy{% elif it.past %}Đã bắt đầu{% elif it.offer_until %}Đang giữ chỗ cho bạn{% elif it.spots == 0 %}Hết chỗ{% else %}Đặt lớp{% endif %}
       </button>
     </form>
-    {% if it.waiting %}
-    <span class="muted" data-testid="waitlist-status">Đang chờ · vị trí {{ it.waiting }}</span>
+    {% if it.offer_until %}
+    <span class="muted" data-testid="waitlist-status" data-status="offered">Có chỗ cho bạn · xác nhận trước {{ it.offer_until }}</span>
+    {% if it.offer_open %}
+    <form method="post" action="/waitlist/{{ it.entry.id }}/accept">{% csrf_token %}
+      <input type="hidden" name="back" value="{{ request.get_full_path }}">
+      <button type="submit" data-testid="btn-accept-offer">Nhận chỗ</button>
+    </form>
+    {% endif %}
+    {% elif it.entry %}
+    <span class="muted" data-testid="waitlist-status" data-status="waiting">Đang chờ · vị trí {{ it.position }}</span>
     {% elif it.can_wait %}
     <form method="post" action="/classes/{{ it.c.id }}/waitlist">{% csrf_token %}
       <input type="hidden" name="back" value="{{ request.get_full_path }}">

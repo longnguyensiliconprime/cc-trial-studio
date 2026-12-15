@@ -183,3 +183,23 @@ def test_web_cancel_confirmation_shows_refund(client, now, make_class, member, g
     r = client.post(f"/bookings/{b.id}/cancel", follow=True).content.decode()
     assert 'data-testid="toast-success"' in r and f"hoàn {refund}/4 buổi" in r
     assert Booking.objects.get(pk=b.id).refunded_credits == refund
+
+
+def test_classes_page_shows_open_offer(client, now, full_class):
+    """Review R1-1: an offered member sees their offer on /classes, not the join button."""
+    c, (_, holder_api), bid, [(first, _, e1), (second, _, _)] = full_class(hours=1.5)
+    holder_api.delete(f"/api/bookings/{bid}")
+    url = "/classes?from=" + str(clock.local(c.starts_at).date())
+    client.force_login(first)
+    page = client.get(url).content.decode()
+    assert 'data-testid="waitlist-status" data-status="offered"' in page
+    assert 'data-testid="btn-join-waitlist"' not in page and 'data-testid="btn-accept-offer"' in page
+    assert "Đang giữ chỗ cho bạn" in page
+    r = client.post(f"/waitlist/{e1}/accept", {"back": url}, follow=True)
+    assert r.redirect_chain[-1][0] == url
+    assert 'data-testid="toast-success"' in r.content.decode()
+    assert Booking.objects.get(user=first, studio_class=c).status == "booked"
+
+    client.force_login(second)  # still waiting: position as before
+    page = client.get(url).content.decode()
+    assert 'data-status="waiting">Đang chờ · vị trí 1<' in page and "btn-join-waitlist" not in page
