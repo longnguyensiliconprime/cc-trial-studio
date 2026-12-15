@@ -1,0 +1,8 @@
+{% if user.is_authenticated %}
+  {% if user.role == "admin" %}<a href="/admin">Quản trị</a>{% endif %}
+  {% if user.role == "instructor" %}<a href="/instructor">Lớp của tôi</a>{% endif %}
+  {% if user.role == "member" %}<a href="/me">Tài khoản</a>{% endif %}
+  <form method="post" action="/logout">{% csrf_token %}<button type="submit" data-testid="btn-logout">Đăng xuất</button></form>
+{% else %}
+  <a href="/login">Đăng nhập</a><a href="/register">Đăng ký</a>
+{% endif %}
