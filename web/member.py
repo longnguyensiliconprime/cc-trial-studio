@@ -10,6 +10,7 @@ from django.views.decorators.http import require_POST
 from billing import services as billing
 from billing.models import CreditPack
 from bookings import services as bookings
+from bookings import waitlist
 from bookings.models import Booking
 from classes import services as classes
 from core import clock
@@ -51,15 +52,18 @@ def classes_page(request):
         start = clock.today()
     end = start + timedelta(days=6)
     rows = classes.list_between(start, end)
-    mine = set()
+    mine, waiting = set(), {}
     if request.user.is_authenticated and request.user.role == "member":
         mine = set(Booking.objects.filter(user=request.user, status="booked").values_list("studio_class_id", flat=True))
+        waiting = {e.studio_class_id: waitlist.position(e) for e in waitlist.entries_for(request.user)}
     now = clock.now()
-    items = [
-        {"c": c, "time": clock.format_vi(c.starts_at), "spots": max(c.capacity - c.booked_count, 0),
-         "mine": c.id in mine, "past": c.starts_at <= now}
-        for c in rows
-    ]
+    items = []
+    for c in rows:
+        it = {"c": c, "time": clock.format_vi(c.starts_at), "spots": max(c.capacity - c.booked_count, 0),
+              "mine": c.id in mine, "past": c.starts_at <= now, "waiting": waiting.get(c.id)}
+        open_ = c.status == "scheduled" and not it["past"]
+        it["can_wait"] = open_ and it["spots"] == 0 and not (it["mine"] or it["waiting"])
+        items.append(it)
     ctx = {
         "items": items, "start": start, "end": end,
         "prev": start - timedelta(days=7), "next": start + timedelta(days=7),
@@ -76,6 +80,21 @@ def book_action(request, pk):
                lambda b: f"Đã đặt lớp \"{b.studio_class.title}\".", back)
 
 
+@require_POST
+@role_required("member", back="/classes")
+def join_waitlist_action(request, pk):
+    back = request.POST.get("back") or "/classes"
+    back = back if back.startswith("/") and not back.startswith("//") else "/classes"
+    return act(request, lambda: waitlist.position(waitlist.join(request.user, pk)),
+               lambda pos: f"Đã vào danh sách chờ, vị trí {pos}.", back)
+
+
+@require_POST
+@role_required("member", back="/me")
+def leave_waitlist_action(request, pk):
+    return act(request, lambda: waitlist.leave(request.user, pk), "Đã rời danh sách chờ.", "/me")
+
+
 REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled": "Hủy đặt (hoàn)",
            "class_cancelled": "Lớp bị hủy (hoàn)"}
 
@@ -89,6 +108,8 @@ def me_page(request):
     ctx = {
         "credits": billing.credits_for(request.user),
         "bookings": rows,
+        "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at)}
+                     for e in waitlist.entries_for(request.user)],
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in CreditPack.objects.filter(active=True)
                   .order_by("price_vnd", "id")],
         "ledger": [{"l": entry, "reason": REASONS.get(entry.reason, entry.reason)}

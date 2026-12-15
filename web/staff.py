@@ -11,6 +11,7 @@ from accounts.models import User
 from billing import services as billing
 from billing.models import CreditPack
 from bookings import services as bookings
+from bookings import waitlist
 from classes import services as classes
 from classes.api import roster
 from classes.models import StudioClass
@@ -124,6 +125,6 @@ def admin_invite_instructor(request):
 
 @role_required("instructor")
 def instructor_page(request):
-    items = [{"c": c, "time": clock.format_vi(c.starts_at), "roster": roster(c)}
+    items = [{"c": c, "time": clock.format_vi(c.starts_at), "roster": roster(c), "waitlist": waitlist.line_for(c)}
              for c in classes.instructor_upcoming(request.user)]
     return render(request, "web/instructor.html", {"items": items})

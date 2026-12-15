@@ -1,8 +1,10 @@
-"""Booking rules. Lock order everywhere: class row, then user row (via billing.adjust_balance)."""
+"""Booking rules. Lock order everywhere: class row, then waitlist entries, then user rows (billing.adjust_balance)."""
 
 from django.db import transaction
 
+from accounts.models import User
 from billing.services import adjust_balance
+from bookings import waitlist
 from bookings.models import Booking
 from classes import services as class_services
 from classes.models import StudioClass
@@ -27,35 +29,48 @@ def to_dict(b: Booking) -> dict:
     }
 
 
-def _locked_class(class_id) -> StudioClass:
+def locked_class(class_id) -> StudioClass:
     cls = StudioClass.objects.select_for_update(of=("self",)).select_related("instructor").filter(pk=class_id).first()
     if cls is None:
         raise _not_found()
     return cls
 
 
-def book(user, class_id) -> Booking:
-    with transaction.atomic():
-        cls = _locked_class(class_id)
-        now = clock.now()
-        if cls.status == StudioClass.Status.CANCELLED:
-            raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
-        if cls.starts_at <= now:
-            raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
-        active = Booking.objects.filter(studio_class=cls, status=BOOKED)
-        if active.filter(user=user).exists():
-            raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
-        if active.count() >= cls.capacity:
-            raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
-        booking = Booking.objects.create(user=user, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-        adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
-    booking = Booking.objects.select_related("studio_class__instructor", "user").get(pk=booking.pk)
-    emails.send_quietly(
+def active_count(cls) -> int:
+    return Booking.objects.filter(studio_class=cls, status=BOOKED).count()
+
+
+def check_bookable(cls, now) -> None:
+    if cls.status == StudioClass.Status.CANCELLED:
+        raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
+    if cls.starts_at <= now:
+        raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
+
+
+def confirmation_email(user, cls):
+    """The booking confirmation, as a callable to run after the transaction commits."""
+    return lambda: emails.send_quietly(
         user.email,
         "Xác nhận đặt lớp",
         f"Xin chào {user.full_name},\n\nBạn đã đặt lớp \"{cls.title}\" vào {clock.format_vi(cls.starts_at)} "
         f"với {cls.instructor.full_name}.\nĐã trừ {cls.credit_cost} buổi.\n\nStudio",
     )
+
+
+def book(user, class_id) -> Booking:
+    with transaction.atomic():
+        cls = locked_class(class_id)
+        now = clock.now()
+        check_bookable(cls, now)
+        if Booking.objects.filter(studio_class=cls, status=BOOKED, user=user).exists():
+            raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
+        if active_count(cls) >= cls.capacity:
+            raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
+        booking = Booking.objects.create(user=user, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
+        adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+        waitlist.mark_booked(user, cls)
+    booking = Booking.objects.select_related("studio_class__instructor", "user").get(pk=booking.pk)
+    confirmation_email(user, cls)()
     return booking
 
 
@@ -64,28 +79,31 @@ def cancel_booking(user, booking_id) -> Booking:
         row = Booking.objects.filter(pk=booking_id, user=user).values_list("studio_class_id", flat=True).first()
         if row is None:
             raise _not_found()
-        cls = _locked_class(row)
+        cls = locked_class(row)
         booking = Booking.objects.select_for_update().get(pk=booking_id)
         if booking.status != BOOKED:
             raise ApiError(409, "BOOKING_NOT_ACTIVE", "Lượt đặt này đã bị hủy.")
         now = clock.now()
         if cls.starts_at <= now:
             raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
+        waitlist.lock_members(cls, also=[user.id])
         booking.status, booking.cancelled_at = Booking.Status.CANCELLED, now
         booking.save(update_fields=["status", "cancelled_at"])
         adjust_balance(user.id, booking.credits_paid, "booking_cancelled", f"booking:{booking.id}")
+        notices = waitlist.promote(cls)
     emails.send_quietly(
         user.email,
         "Đã hủy đặt lớp",
         f"Xin chào {user.full_name},\n\nBạn đã hủy lớp \"{cls.title}\" ({clock.format_vi(cls.starts_at)}).\n"
         f"Đã hoàn {booking.credits_paid} buổi vào tài khoản.\n\nStudio",
     )
+    waitlist.send(notices)
     return Booking.objects.select_related("studio_class__instructor").get(pk=booking.pk)
 
 
 def cancel_class(class_id) -> StudioClass:
     with transaction.atomic():
-        cls = _locked_class(class_id)
+        cls = locked_class(class_id)
         if cls.status == StudioClass.Status.CANCELLED:
             raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
         now = clock.now()
@@ -96,10 +114,13 @@ def cancel_class(class_id) -> StudioClass:
             .select_related("user")
             .filter(studio_class=cls, status=BOOKED)
         )
+        # Lock every member row up front in id order, so two class cancellations can't deadlock.
+        list(User.objects.select_for_update().filter(pk__in=[b.user_id for b in affected]).order_by("pk"))
         for b in affected:
             b.status, b.cancelled_at = Booking.Status.CLASS_CANCELLED, now
             b.save(update_fields=["status", "cancelled_at"])
             adjust_balance(b.user_id, b.credits_paid, "class_cancelled", f"booking:{b.id}")
+        waitlist.close_for_cancelled_class(cls)
     for b in affected:
         emails.send_quietly(
             b.user.email,

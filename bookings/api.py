@@ -1,7 +1,7 @@
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from bookings import services
+from bookings import services, waitlist
 from core.auth import IsMember
 
 
@@ -24,3 +24,25 @@ class MyBookingsView(APIView):
 
     def get(self, request):
         return Response([services.to_dict(b) for b in services.bookings_for(request.user)])
+
+
+class JoinWaitlistView(APIView):
+    permission_classes = [IsMember]
+
+    def post(self, request, pk):
+        entry = waitlist.join(request.user, pk)
+        return Response({"entryId": entry.id, "position": waitlist.position(entry)}, status=201)
+
+
+class WaitlistEntryView(APIView):
+    permission_classes = [IsMember]
+
+    def delete(self, request, pk):
+        return Response(waitlist.to_dict(waitlist.leave(request.user, pk)))
+
+
+class MyWaitlistView(APIView):
+    permission_classes = [IsMember]
+
+    def get(self, request):
+        return Response([waitlist.to_dict(e) for e in waitlist.entries_for(request.user)])

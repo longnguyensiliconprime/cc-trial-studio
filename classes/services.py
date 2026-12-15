@@ -93,6 +93,13 @@ def update_class(pk, data) -> StudioClass:
         if values.get("capacity", cls.capacity) < booked:
             raise validation_error({"capacity": f"Đã có {booked} người đặt."})
         StudioClass.objects.filter(pk=pk).update(**values)
+        notices = []
+        if values.get("capacity", cls.capacity) > cls.capacity:  # new spots go to the waitlist first
+            from bookings import waitlist
+
+            notices = waitlist.promote_now(pk)  # re-reads the (still locked) row with the new capacity
+    for send_email in notices:  # after commit
+        send_email()
     return get_class(pk)
 
 

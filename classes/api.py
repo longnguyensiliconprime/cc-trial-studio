@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from bookings import services as booking_services
+from bookings import waitlist
 from bookings.models import Booking
 from classes import services
 from classes.models import StudioClass
@@ -62,6 +63,13 @@ class AdminClassCancelView(APIView):
         return Response(services.to_dict(booking_services.cancel_class(pk)))
 
 
+class AdminClassWaitlistView(APIView):
+    permission_classes = [IsAdmin]
+
+    def get(self, request, pk):
+        return Response(waitlist.line_for(services.get_class(pk)))
+
+
 class InstructorClassesView(APIView):
     permission_classes = [IsInstructor]
 
@@ -85,4 +93,4 @@ class InstructorRosterView(APIView):
         cls = services.with_spots(StudioClass.objects.filter(pk=pk, instructor=request.user)).first()
         if cls is None:
             raise ApiError(404, "NOT_FOUND", "Không tìm thấy lớp học.")
-        return Response({"class": services.to_dict(cls), "roster": roster(cls)})
+        return Response({"class": services.to_dict(cls), "roster": roster(cls), "waitlist": waitlist.line_for(cls)})

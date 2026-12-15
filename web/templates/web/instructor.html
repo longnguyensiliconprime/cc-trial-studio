@@ -11,6 +11,12 @@
     {% for r in it.roster %}<li data-testid="roster-row">{{ r.fullName }} <span class="muted">· {{ r.email }}</span></li>
     {% empty %}<li class="muted">Chưa có học viên đặt chỗ.</li>{% endfor %}
   </ul>
+  {% if it.waitlist %}
+  <div class="muted">Danh sách chờ ({{ it.waitlist|length }})</div>
+  <ol>
+    {% for w in it.waitlist %}<li data-testid="waitlist-row">{{ w.fullName }} <span class="muted">· {{ w.email }}</span></li>{% endfor %}
+  </ol>
+  {% endif %}
 </div>
 {% empty %}<p class="muted">Bạn chưa có lớp nào sắp tới.</p>{% endfor %}
 {% endblock %}
