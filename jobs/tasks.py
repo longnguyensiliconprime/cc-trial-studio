@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 
 from billing.models import Checkout
 from bookings.models import Booking
@@ -16,8 +17,17 @@ REMINDER_LEAD = timedelta(hours=24)
 REMINDER_TOLERANCE = timedelta(minutes=5)
 
 
+def _already_reminded():
+    """True when this member was already reminded about this class, e.g. on a booking they cancelled and redid."""
+    return Exists(
+        Booking.objects.filter(
+            user_id=OuterRef("user_id"), studio_class_id=OuterRef("studio_class_id"), reminder_sent_at__isnull=False
+        )
+    )
+
+
 def send_reminders(now) -> int:
-    """One reminder per active booking whose class starts in 24h ± 5 min."""
+    """One reminder per member and class, for active bookings whose class starts in 24h ± 5 min."""
     lo, hi = now + REMINDER_LEAD - REMINDER_TOLERANCE, now + REMINDER_LEAD + REMINDER_TOLERANCE
     due = Booking.objects.filter(
         status=Booking.Status.BOOKED,
@@ -25,7 +35,7 @@ def send_reminders(now) -> int:
         studio_class__status=StudioClass.Status.SCHEDULED,
         studio_class__starts_at__gte=lo,
         studio_class__starts_at__lte=hi,
-    ).order_by("studio_class__starts_at", "pk").values_list("pk", flat=True)
+    ).exclude(_already_reminded()).order_by("studio_class__starts_at", "pk").values_list("pk", flat=True)
     sent = 0
     for pk in list(due):
         try:
@@ -43,6 +53,7 @@ def _remind_one(pk, now) -> int:
             .select_related("user", "studio_class__instructor")
             .filter(pk=pk, status=Booking.Status.BOOKED, reminder_sent_at__isnull=True,
                     studio_class__status=StudioClass.Status.SCHEDULED)
+            .exclude(_already_reminded())
             .first()
         )
         if b is None:

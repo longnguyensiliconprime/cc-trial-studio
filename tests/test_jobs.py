@@ -152,3 +152,25 @@ def test_admin_web_huge_ids(client, admin):
     for path in (f"/admin/classes/{big}", f"/admin/classes/{big}/cancel", f"/admin/classes/{big}/delete",
                  f"/admin/packs/{big}/active"):
         assert client.post(path).status_code == 404, path
+
+
+def test_rebooking_in_window_does_not_repeat_reminder(client, member, make_class, give_credits, outbox):
+    """R4-1: cancel + re-book after the reminder creates a new booking row; it must not be reminded again."""
+    from bookings.services import book, cancel_booking
+
+    starts = datetime(2030, 3, 16, 7, 0, tzinfo=clock.studio_tz())
+    set_now(client, starts - timedelta(days=2))
+    c = make_class(starts_at=starts)
+    give_credits(member, 1)
+    first = book(member, c.id)
+    outbox.clear()
+
+    set_now(client, starts - timedelta(hours=24))
+    assert run_jobs(client) == 1
+    cancel_booking(member, first.id)
+    second = book(member, c.id)
+    assert second.pk != first.pk
+    outbox.clear()
+
+    set_now(client, starts - timedelta(hours=23, minutes=58))
+    assert run_jobs(client) == 0 and outbox == []

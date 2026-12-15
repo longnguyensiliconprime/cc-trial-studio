@@ -83,8 +83,9 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   and returns how many items it handled. `run_worker` runs them all every 30 s (`--once` for a single tick);
   `/__test/jobs/run` calls the same `run_due_jobs()` and reports how many jobs did work.
 - **Reminder window:** a booking is reminded when its class starts between 23h55m and 24h05m from now.
-  A tick that misses the window (worker down for >10 min) does not send late reminders. `reminder_sent_at` on
-  the booking guarantees one reminder; rows are claimed with `SELECT … FOR UPDATE SKIP LOCKED`, so the worker
+  A tick that misses the window (worker down for >10 min) does not send late reminders. Reminders are once per
+  member and class: `reminder_sent_at` is set on the booking, and a booking is skipped when any booking of the
+  same member for the same class was already reminded (cancel + re-book creates a new row); rows are claimed with `SELECT … FOR UPDATE SKIP LOCKED`, so the worker
   and the test hook can run concurrently. The reminder email is sent before the row is marked, inside the
   same transaction: if SMTP fails, the row stays unmarked and the next tick retries. Each booking is handled
   independently (failures are logged and skipped), so one bad recipient never blocks the others.
