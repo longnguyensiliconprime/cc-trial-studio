@@ -1,0 +1,24 @@
+from django.http import HttpResponseNotFound
+from django.urls import include, path
+
+from core import views as core_views
+from core.errors import json_error
+
+urlpatterns = [
+    path("healthz", core_views.healthz),
+    path("__test/reset", core_views.test_reset),
+    path("__test/clock", core_views.test_clock),
+    path("__test/jobs/run", core_views.test_jobs_run),
+    path("api/", include("accounts.urls")),
+    path("", include("web.urls")),
+]
+
+
+def handler404(request, exception=None):
+    if request.path.startswith(("/api/", "/__test/")):
+        return json_error(404, "NOT_FOUND", "Không tìm thấy.")
+    return HttpResponseNotFound("<h1>404 – Không tìm thấy trang</h1>")
+
+
+def handler500(request):
+    return json_error(500, "INTERNAL_ERROR", "Lỗi máy chủ.")

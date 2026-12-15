@@ -1,1 +1,44 @@
-Studio Booking — see docs/spec/
+# Studio Booking
+
+Booking app for a small fitness/yoga studio: members buy credit packs and book classes, instructors see
+their rosters, the admin runs the schedule. UI in Vietnamese. Spec: [docs/spec/v1.md](docs/spec/v1.md);
+choices the spec leaves open: [docs/decisions.md](docs/decisions.md).
+
+## Run
+
+```sh
+docker compose up --build
+```
+
+- App (web UI + JSON API under `/api`): http://localhost:8080 — health: `/healthz`
+- Mailpit (all outgoing email): http://localhost:8025
+- Admin login: `admin@studio.local` / `admin-password` (override with `ADMIN_EMAIL`, `ADMIN_PASSWORD`)
+
+Configuration is by environment variables with defaults in `docker-compose.yml` (`STUDIO_TIMEZONE`,
+`SMTP_HOST`, `SMTP_PORT`, `FAKEPAY_SECRET`, `APP_BASE_URL`, `TEST_HOOKS`, …). Run with `TEST_HOOKS=1
+docker compose up` to enable `/__test/*`. Data lives in the `pgdata` volume; migrations run on start.
+
+## Test
+
+```sh
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+docker run -d --name studio-testdb -e POSTGRES_USER=studio -e POSTGRES_PASSWORD=studio \
+  -e POSTGRES_DB=studio -p 5432:5432 postgres:16      # or any PostgreSQL 16 (DB_HOST/DB_PORT/...)
+.venv/bin/ruff check . && .venv/bin/pytest
+```
+
+CI (`.github/workflows/ci.yml`, job `ci`) runs the same against a PostgreSQL 16 service container.
+
+## Architecture
+
+```
+config/    settings (env-driven), root URLs, JSON 404/500
+core/      app clock (DB-backed test override), error shape, Bearer auth + role permissions,
+           SMTP email helper, /healthz and /__test/* hooks
+accounts/  User (role admin|instructor|member), auth tokens, one-use set-password links;
+           register/login/logout/me, password reset, admin-created instructors
+jobs/      background job registry; run_due_jobs() is shared by the worker and /__test/jobs/run
+web/       server-rendered Django templates (no build step); session auth for the browser
+```
+
+Each app keeps its rules in `services.py`; the DRF views (`api.py`) and the web views both call them.
