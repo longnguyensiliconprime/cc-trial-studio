@@ -22,12 +22,15 @@ def healthz(request):
 
 
 def _test_hook(view):
+    """Hooks don't exist unless TEST_HOOKS=1: any method gets 404. Checked before the method check."""
+    post_only = require_POST(view)
+
     def wrapped(request, *args, **kwargs):
         if not settings.TEST_HOOKS:
             raise Http404
-        return view(request, *args, **kwargs)
+        return post_only(request, *args, **kwargs)
 
-    return csrf_exempt(require_POST(wrapped))
+    return csrf_exempt(wrapped)
 
 
 @_test_hook
@@ -49,7 +52,10 @@ def test_clock(request):
     if raw is None:
         clock.set_override(None)
         return JsonResponse({"now": clock.iso(clock.now())})
-    value = parse_datetime(raw) if isinstance(raw, str) else None
+    try:
+        value = parse_datetime(raw) if isinstance(raw, str) else None
+    except ValueError:  # well-formed but impossible, e.g. month 13
+        value = None
     if value is None or value.tzinfo is None:
         return JsonResponse(
             {"error": {"code": "VALIDATION_ERROR", "message": "Dữ liệu không hợp lệ.",
