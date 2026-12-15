@@ -13,6 +13,7 @@ from core import clock, emails
 from core.errors import ApiError, validation_error
 
 MIN_PASSWORD = 10
+EMAIL_MAX = User._meta.get_field("email").max_length  # 254
 RESET_TTL = timedelta(minutes=60)
 INVITE_TTL = timedelta(hours=72)
 
@@ -21,6 +22,8 @@ def _check_email(email) -> str:
     if not isinstance(email, str) or not email.strip():
         raise validation_error({"email": "Email là bắt buộc."})
     email = email.strip().lower()
+    if len(email) > EMAIL_MAX:  # validate_email allows 320; the column (and RFC 5321 paths) allow 254
+        raise validation_error({"email": f"Email tối đa {EMAIL_MAX} ký tự."})
     try:
         validate_email(email)
     except DjangoValidationError:
