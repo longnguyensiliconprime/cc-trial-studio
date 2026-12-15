@@ -79,7 +79,8 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   A tick that misses the window (worker down for >10 min) does not send late reminders. `reminder_sent_at` on
   the booking guarantees one reminder; rows are claimed with `SELECT … FOR UPDATE SKIP LOCKED`, so the worker
   and the test hook can run concurrently. The reminder email is sent before the row is marked, inside the
-  same transaction: if SMTP fails, the row stays unmarked and the next tick retries.
+  same transaction: if SMTP fails, the row stays unmarked and the next tick retries. Each booking is handled
+  independently (failures are logged and skipped), so one bad recipient never blocks the others.
 - Checkout expiry: pending checkouts whose `expires_at` (created + 30 min) has passed become `expired`.
 - The worker waits for the app to be healthy (so migrations are applied) before starting.
 

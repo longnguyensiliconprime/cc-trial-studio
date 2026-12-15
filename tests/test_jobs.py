@@ -108,3 +108,38 @@ def test_instructor_page_and_role_guard(client, instructor, member, make_class, 
     r = client.get("/instructor")
     assert b"Kids yoga" in r.content and r.content.count(b'data-testid="roster-row"') == 1
     assert client.get("/admin").status_code == 302
+
+
+def test_one_failing_reminder_does_not_block_others(member, make_user, make_class, give_credits, outbox, monkeypatch):
+    import smtplib
+
+    from bookings.models import Booking
+    from bookings.services import book
+    from core import emails
+    from jobs.runner import run_due_jobs
+
+    clock.set_override(clock.now())
+    c = make_class(starts_at=clock.now() + timedelta(hours=24))
+    a, b = member, make_user("member")
+    for u in (a, b):
+        give_credits(u, 1)
+        book(u, c.id)
+    assert Booking.objects.get(user=a).pk < Booking.objects.get(user=b).pk
+    outbox.clear()
+    real_send = emails.send
+
+    def flaky(to, subject, body):
+        if to == a.email:
+            raise smtplib.SMTPRecipientsRefused({to: (550, b"rejected")})
+        real_send(to, subject, body)
+
+    monkeypatch.setattr(emails, "send", flaky)
+    for _ in range(3):
+        run_due_jobs()
+    assert [m.to for m in outbox] == [[b.email]]
+    assert Booking.objects.get(user=b).reminder_sent_at is not None
+    assert Booking.objects.get(user=a).reminder_sent_at is None  # retried on later ticks
+
+    monkeypatch.setattr(emails, "send", real_send)  # recipient recovers within the window
+    run_due_jobs()
+    assert sorted(m.to[0] for m in outbox) == sorted([a.email, b.email])

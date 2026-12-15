@@ -25,33 +25,40 @@ def send_reminders(now) -> int:
         studio_class__status=StudioClass.Status.SCHEDULED,
         studio_class__starts_at__gte=lo,
         studio_class__starts_at__lte=hi,
-    ).values_list("pk", flat=True)
+    ).order_by("studio_class__starts_at", "pk").values_list("pk", flat=True)
     sent = 0
     for pk in list(due):
-        with transaction.atomic():
-            # Re-check under a row lock; skip rows another worker is handling right now.
-            b = (
-                Booking.objects.select_for_update(skip_locked=True, of=("self",))
-                .select_related("user", "studio_class__instructor")
-                .filter(pk=pk, status=Booking.Status.BOOKED, reminder_sent_at__isnull=True,
-                        studio_class__status=StudioClass.Status.SCHEDULED)
-                .first()
-            )
-            if b is None:
-                continue
-            c = b.studio_class
-            # Sent inside the transaction: if SMTP fails, the row stays unmarked and is retried next tick.
-            emails.send(
-                b.user.email,
-                "Nhắc lịch: lớp học ngày mai",
-                f"Xin chào {b.user.full_name},\n\nNhắc bạn lịch tập ngày mai:\n\n{c.title}\n"
-                f"{clock.format_vi(c.starts_at)}\nThời lượng: {c.duration_minutes} phút\n"
-                f"Giảng viên: {c.instructor.full_name}\n\nHẹn gặp bạn ở Studio!",
-            )
-            b.reminder_sent_at = now
-            b.save(update_fields=["reminder_sent_at"])
-            sent += 1
+        try:
+            sent += _remind_one(pk, now)
+        except Exception:  # noqa: BLE001 - one bad recipient/SMTP hiccup must not block the others
+            log.exception("reminder failed for booking %s; will retry next tick", pk)
     return sent
+
+
+def _remind_one(pk, now) -> int:
+    with transaction.atomic():
+        # Re-check under a row lock; skip rows another worker is handling right now.
+        b = (
+            Booking.objects.select_for_update(skip_locked=True, of=("self",))
+            .select_related("user", "studio_class__instructor")
+            .filter(pk=pk, status=Booking.Status.BOOKED, reminder_sent_at__isnull=True,
+                    studio_class__status=StudioClass.Status.SCHEDULED)
+            .first()
+        )
+        if b is None:
+            return 0
+        c = b.studio_class
+        # Sent inside the transaction: if SMTP fails, this row stays unmarked and is retried next tick.
+        emails.send(
+            b.user.email,
+            "Nhắc lịch: lớp học ngày mai",
+            f"Xin chào {b.user.full_name},\n\nNhắc bạn lịch tập ngày mai:\n\n{c.title}\n"
+            f"{clock.format_vi(c.starts_at)}\nThời lượng: {c.duration_minutes} phút\n"
+            f"Giảng viên: {c.instructor.full_name}\n\nHẹn gặp bạn ở Studio!",
+        )
+        b.reminder_sent_at = now
+        b.save(update_fields=["reminder_sent_at"])
+        return 1
 
 
 def expire_checkouts(now) -> int:
