@@ -66,7 +66,8 @@ def admin_page(request):
     editing = None
     if "edit" in request.GET:
         raw = request.GET["edit"]
-        editing = StudioClass.objects.filter(pk=int(raw) if raw.isdigit() else 0).first()
+        valid = raw.isdigit() and len(raw) <= 18  # same rule as the 'id' URL converter
+        editing = StudioClass.objects.filter(pk=int(raw) if valid else 0).first()
     return _admin_page(request, _form_from_class(editing) if editing else None, editing)
 
 

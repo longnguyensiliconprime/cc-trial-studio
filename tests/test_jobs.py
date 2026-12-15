@@ -143,3 +143,12 @@ def test_one_failing_reminder_does_not_block_others(member, make_user, make_clas
     monkeypatch.setattr(emails, "send", real_send)  # recipient recovers within the window
     run_due_jobs()
     assert sorted(m.to[0] for m in outbox) == sorted([a.email, b.email])
+
+
+def test_admin_web_huge_ids(client, admin):
+    client.force_login(admin)
+    big = 10**20
+    assert client.get(f"/admin?edit={big}").status_code == 200
+    for path in (f"/admin/classes/{big}", f"/admin/classes/{big}/cancel", f"/admin/classes/{big}/delete",
+                 f"/admin/packs/{big}/active"):
+        assert client.post(path).status_code == 404, path
