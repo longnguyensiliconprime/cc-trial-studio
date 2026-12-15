@@ -10,8 +10,8 @@ urlpatterns = [
     path("forgot-password", views.forgot_password_page),
     path("reset-password", views.reset_password_page),
     path("classes", member.classes_page),
-    path("classes/<int:pk>/book", member.book_action),
+    path("classes/<id:pk>/book", member.book_action),
     path("me", member.me_page),
-    path("bookings/<int:pk>/cancel", member.cancel_booking_action),
-    path("packs/<int:pk>/buy", member.buy_action),
+    path("bookings/<id:pk>/cancel", member.cancel_booking_action),
+    path("packs/<id:pk>/buy", member.buy_action),
 ]

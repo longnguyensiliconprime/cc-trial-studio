@@ -12,10 +12,11 @@ from accounts.models import User
 from billing.models import Checkout, CreditLedger, CreditPack, PaymentEvent
 from core import clock, emails
 from core.errors import ApiError
-from core.validation import Fields
+from core.validation import BIGINT_MAX, Fields
 
 log = logging.getLogger(__name__)
 CHECKOUT_TTL = timedelta(minutes=30)
+MAX_PRICE_VND = 10**12
 EVENT_TYPES = ("checkout.succeeded", "checkout.failed")
 
 
@@ -57,7 +58,7 @@ def create_pack(data) -> CreditPack:
     f = Fields(data)
     f.text("name", "name")
     f.integer("credits", "credits", lo=1, hi=1000)
-    f.integer("priceVnd", "price_vnd", lo=1)
+    f.integer("priceVnd", "price_vnd", lo=1, hi=MAX_PRICE_VND)
     if f.has("active"):
         f.boolean("active", "active")
     return CreditPack.objects.create(**f.check())
@@ -108,7 +109,7 @@ def _parse_event(raw: bytes) -> dict:
     f = Fields(data)
     f.text("eventId", "event_id")
     f.text("checkoutId", "checkout_ref", max_len=100)
-    f.integer("amountVnd", "amount_vnd")
+    f.integer("amountVnd", "amount_vnd", hi=BIGINT_MAX)
     if not isinstance(data, dict) or data.get("type") not in EVENT_TYPES:
         f.error("type", "Phải là checkout.succeeded hoặc checkout.failed.")
     else:

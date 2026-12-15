@@ -1,9 +1,12 @@
 from django.http import HttpResponseNotFound
-from django.urls import include, path
+from django.urls import include, path, register_converter
 
 from billing import fakepay
 from core import views as core_views
+from core.converters import IdConverter
 from core.errors import json_error
+
+register_converter(IdConverter, "id")  # before the include()s below import the app URLconfs
 
 urlpatterns = [
     path("healthz", core_views.healthz),

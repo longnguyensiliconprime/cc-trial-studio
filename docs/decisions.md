@@ -35,6 +35,10 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
 - `POST /api/auth/register` returns 201 with the user object (no token; clients log in afterwards).
   `POST /api/auth/logout` returns 204.
 
+- **Input bounds.** JSON integers default to 0…2³¹−1 (the Postgres `integer` range) unless a field sets its own
+  range (`priceVnd` ≤ 10¹² VND, webhook `amountVnd` ≤ 2⁶³−1). Impossible ISO dates (month 13) are a 422.
+  Ids in URL paths are at most 18 digits; longer ones are a 404 from the router.
+
 ## Classes
 - `startsAt` must carry a UTC offset (422 otherwise); responses render times with the studio's offset.
   Classes may be created at any time (no "must be in the future" rule) so the admin can back-fill.
