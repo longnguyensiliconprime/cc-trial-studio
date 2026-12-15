@@ -12,12 +12,13 @@ log = logging.getLogger(__name__)
 class ApiError(exceptions.APIException):
     """A business error with an explicit HTTP status and UPPER_SNAKE_CASE code."""
 
-    def __init__(self, status: int, code: str, message: str, fields: dict | None = None):
+    def __init__(self, status: int, code: str, message: str, fields: dict | None = None, extra: dict | None = None):
         super().__init__(message)
         self.status_code = status
         self.code = code
         self.message = message
         self.fields = fields
+        self.extra = extra  # more keys for the error object, e.g. {"suspendedUntil": ...}
 
 
 def validation_error(fields: dict) -> ApiError:
@@ -55,7 +56,9 @@ def api_exception_handler(exc, context):
     if isinstance(exc, exceptions.APIException) and getattr(exc, "auth_header", None):
         headers["WWW-Authenticate"] = exc.auth_header
     if isinstance(exc, ApiError):
-        return Response(error_body(exc.code, exc.message, exc.fields), status=exc.status_code)
+        body = error_body(exc.code, exc.message, exc.fields)
+        body["error"].update(exc.extra or {})
+        return Response(body, status=exc.status_code)
     if isinstance(exc, exceptions.ValidationError):
         detail = exc.detail if isinstance(exc.detail, dict) else {"non_field_errors": exc.detail}
         fields = {k: _first_message(v) for k, v in detail.items()}

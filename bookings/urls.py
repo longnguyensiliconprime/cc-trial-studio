@@ -9,4 +9,5 @@ urlpatterns = [
     path("classes/<id:pk>/waitlist", api.JoinWaitlistView.as_view()),
     path("waitlist/<id:pk>", api.WaitlistEntryView.as_view()),
     path("me/waitlist", api.MyWaitlistView.as_view()),
+    path("admin/members/<id:pk>/suspension", api.MemberSuspensionView.as_view()),
 ]

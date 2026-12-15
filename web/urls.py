@@ -25,4 +25,5 @@ urlpatterns = [
     path("admin/packs/<id:pk>/active", staff.admin_toggle_pack),
     path("admin/instructors", staff.admin_invite_instructor),
     path("instructor", staff.instructor_page),
+    path("instructor/classes/<id:pk>/attendance", staff.instructor_mark_attendance),
 ]

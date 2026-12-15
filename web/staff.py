@@ -10,10 +10,9 @@ from accounts import services as accounts
 from accounts.models import User
 from billing import services as billing
 from billing.models import CreditPack
+from bookings import attendance, waitlist
 from bookings import services as bookings
-from bookings import waitlist
 from classes import services as classes
-from classes.api import roster
 from classes.models import StudioClass
 from core import clock
 from core.errors import ApiError
@@ -125,6 +124,22 @@ def admin_invite_instructor(request):
 
 @role_required("instructor")
 def instructor_page(request):
-    items = [{"c": c, "time": clock.format_vi(c.starts_at), "roster": roster(c), "waitlist": waitlist.line_for(c)}
-             for c in classes.instructor_upcoming(request.user)]
+    now = clock.now()
+    # Classes that have not ended, plus those whose attendance can still be marked (up to 24 h after the end).
+    items = [{"c": c, "time": clock.format_vi(c.starts_at), "roster": attendance.roster(c),
+              "waitlist": waitlist.line_for(c), "can_mark": attendance.is_open(c, now), "ended": c.ends_at <= now}
+             for c in classes.instructor_recent(request.user, now - attendance.CLOSES_AFTER_END)]
     return render(request, "web/instructor.html", {"items": items})
+
+
+ATTENDANCE_LABELS = {"attended": "Đã ghi nhận có mặt.", "no_show": "Đã ghi nhận vắng mặt."}
+
+
+@require_POST
+@role_required("instructor", back="/instructor")
+def instructor_mark_attendance(request, pk):
+    status = request.POST.get("status", "")
+    raw = request.POST.get("bookingId", "")
+    booking_id = int(raw) if raw.isdigit() and len(raw) <= 18 else raw
+    return act(request, lambda: attendance.mark(request.user, pk, booking_id, status),
+               ATTENDANCE_LABELS.get(status, ""), "/instructor")

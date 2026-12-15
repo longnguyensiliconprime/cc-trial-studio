@@ -4,6 +4,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 
 from accounts.models import User
+from bookings.models import HELD
 from classes.models import StudioClass
 from core import clock
 from core.errors import ApiError, validation_error
@@ -14,7 +15,7 @@ MAX_RANGE_DAYS = 92
 
 def with_spots(qs):
     return qs.select_related("instructor").annotate(
-        booked_count=Count("bookings", filter=Q(bookings__status="booked"))
+        booked_count=Count("bookings", filter=Q(bookings__status__in=HELD))
     )
 
 
@@ -28,7 +29,7 @@ def get_class(pk) -> StudioClass:
 def to_dict(cls: StudioClass) -> dict:
     booked = getattr(cls, "booked_count", None)
     if booked is None:
-        booked = cls.bookings.filter(status="booked").count()
+        booked = cls.bookings.filter(status__in=HELD).count()
     return {
         "id": cls.id,
         "title": cls.title,
@@ -80,7 +81,7 @@ def _lock(pk) -> StudioClass:
 
 
 def _active_bookings(cls) -> int:
-    return cls.bookings.filter(status="booked").count()
+    return cls.bookings.filter(status__in=HELD).count()
 
 
 def update_class(pk, data) -> StudioClass:
@@ -124,6 +125,12 @@ def list_between(day_from, day_to, qs=None) -> list[StudioClass]:
     start, end = day_range(day_from, day_to)
     qs = StudioClass.objects.all() if qs is None else qs
     return list(with_spots(qs.filter(starts_at__gte=start, starts_at__lt=end)).order_by("starts_at", "id"))
+
+
+def instructor_recent(instructor, since) -> list[StudioClass]:
+    """The instructor's classes that end after `since` (the roster page also shows recently ended ones)."""
+    qs = with_spots(StudioClass.objects.filter(instructor=instructor, starts_at__gt=since - timedelta(minutes=240)))
+    return [c for c in qs.order_by("starts_at", "id") if c.ends_at > since]
 
 
 def instructor_upcoming(instructor) -> list[StudioClass]:

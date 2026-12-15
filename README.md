@@ -2,7 +2,8 @@
 
 Booking app for a small fitness/yoga studio: members buy credit packs and book classes, instructors see
 their rosters, the admin runs the schedule. UI in Vietnamese. Spec: [docs/spec/v1.md](docs/spec/v1.md);
-features since v1: [F1 waitlist](docs/spec/f1-waitlist.md); choices the specs leave open:
+features since v1: [F1 waitlist](docs/spec/f1-waitlist.md),
+[F2 cancellation policy, attendance and no-shows](docs/spec/f2-policy.md); choices the specs leave open:
 [docs/decisions.md](docs/decisions.md).
 
 ## Run
@@ -43,8 +44,9 @@ classes/   StudioClass; admin CRUD + cancel, public listing by studio-local days
 billing/   credit packs, checkouts, append-only credit ledger, HMAC-verified idempotent payment webhook;
            fakepay.py = the stand-in external provider served at /fakepay/<checkoutId>
 bookings/  bookings with row locks (class, then member) so capacity and balance hold under concurrency;
-           waitlist.py = the line for full classes and immediate promotion when a spot frees up
-jobs/      reminder (24h ± 5 min, once), checkout-expiry and waitlist-closing jobs; run_due_jobs() is shared by the
+           waitlist.py = the line for full classes and immediate promotion when a spot frees up;
+           attendance.py = marking attended/no_show; suspensions.py = the no-show booking ban
+jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist-closing and auto-attend jobs; run_due_jobs() is shared by the
            `run_worker` loop (compose service `worker`, every 30 s) and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
 ```

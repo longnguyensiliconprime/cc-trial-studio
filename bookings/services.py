@@ -1,17 +1,25 @@
 """Booking rules. Lock order everywhere: class row, then waitlist entries, then user rows (billing.adjust_balance)."""
 
+from datetime import timedelta
+
 from django.db import transaction
 
 from accounts.models import User
 from billing.services import adjust_balance
-from bookings import waitlist
-from bookings.models import Booking
+from bookings import suspensions, waitlist
+from bookings.models import HELD, Booking
 from classes import services as class_services
 from classes.models import StudioClass
 from core import clock, emails
 from core.errors import ApiError
 
 BOOKED = Booking.Status.BOOKED
+# A member cancelling less than this long before the start gets no refund.
+LATE_CANCEL_BEFORE = timedelta(hours=12)
+
+
+def is_late_cancel(cls, now) -> bool:
+    return cls.starts_at - now < LATE_CANCEL_BEFORE
 
 
 def _not_found():
@@ -23,6 +31,7 @@ def to_dict(b: Booking) -> dict:
         "id": b.id,
         "status": b.status,
         "creditsPaid": b.credits_paid,
+        "refundedCredits": b.refunded_credits,
         "createdAt": clock.iso(b.created_at),
         "cancelledAt": clock.iso(b.cancelled_at),
         "class": class_services.to_dict(b.studio_class),
@@ -37,7 +46,7 @@ def locked_class(class_id) -> StudioClass:
 
 
 def active_count(cls) -> int:
-    return Booking.objects.filter(studio_class=cls, status=BOOKED).count()
+    return Booking.objects.filter(studio_class=cls, status__in=HELD).count()
 
 
 def check_bookable(cls, now) -> None:
@@ -62,8 +71,9 @@ def book(user, class_id) -> Booking:
         cls = locked_class(class_id)
         now = clock.now()
         check_bookable(cls, now)
-        if Booking.objects.filter(studio_class=cls, status=BOOKED, user=user).exists():
+        if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
             raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
+        suspensions.check_can_book(user.id, now)
         if active_count(cls) >= cls.capacity:
             raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
         booking = Booking.objects.create(user=user, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
@@ -87,15 +97,23 @@ def cancel_booking(user, booking_id) -> Booking:
         if cls.starts_at <= now:
             raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
         waitlist.lock_members(cls, also=[user.id])
-        booking.status, booking.cancelled_at = Booking.Status.CANCELLED, now
-        booking.save(update_fields=["status", "cancelled_at"])
-        adjust_balance(user.id, booking.credits_paid, "booking_cancelled", f"booking:{booking.id}")
+        late = is_late_cancel(cls, now)
+        booking.status = Booking.Status.LATE_CANCELLED if late else Booking.Status.CANCELLED
+        booking.cancelled_at = now
+        booking.refunded_credits = 0 if late else booking.credits_paid
+        booking.save(update_fields=["status", "cancelled_at", "refunded_credits"])
+        if booking.refunded_credits:
+            adjust_balance(user.id, booking.refunded_credits, "booking_cancelled", f"booking:{booking.id}")
         notices = waitlist.promote(cls)
+    refund = (
+        "Bạn hủy muộn (dưới 12 giờ trước giờ học) nên buổi tập không được hoàn lại."
+        if late else f"Đã hoàn {booking.refunded_credits} buổi vào tài khoản."
+    )
     emails.send_quietly(
         user.email,
         "Đã hủy đặt lớp",
         f"Xin chào {user.full_name},\n\nBạn đã hủy lớp \"{cls.title}\" ({clock.format_vi(cls.starts_at)}).\n"
-        f"Đã hoàn {booking.credits_paid} buổi vào tài khoản.\n\nStudio",
+        f"{refund}\n\nStudio",
     )
     waitlist.send(notices)
     return Booking.objects.select_related("studio_class__instructor").get(pk=booking.pk)
@@ -112,13 +130,13 @@ def cancel_class(class_id) -> StudioClass:
         affected = list(
             Booking.objects.select_for_update(of=("self",))
             .select_related("user")
-            .filter(studio_class=cls, status=BOOKED)
+            .filter(studio_class=cls, status__in=HELD)
         )
         # Lock every member row up front in id order, so two class cancellations can't deadlock.
         list(User.objects.select_for_update().filter(pk__in=[b.user_id for b in affected]).order_by("pk"))
         for b in affected:
-            b.status, b.cancelled_at = Booking.Status.CLASS_CANCELLED, now
-            b.save(update_fields=["status", "cancelled_at"])
+            b.status, b.cancelled_at, b.refunded_credits = Booking.Status.CLASS_CANCELLED, now, b.credits_paid
+            b.save(update_fields=["status", "cancelled_at", "refunded_credits"])
             adjust_balance(b.user_id, b.credits_paid, "class_cancelled", f"booking:{b.id}")
         waitlist.close_for_cancelled_class(cls)
     for b in affected:

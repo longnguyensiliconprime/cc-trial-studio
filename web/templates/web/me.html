@@ -7,6 +7,11 @@
   <div style="font-size:1.8rem;font-weight:700" data-testid="credit-balance">{{ credits.balance }}</div>
 </div>
 
+{% if suspended_until %}
+<div class="card" data-testid="suspension-banner">Tài khoản tạm khóa đặt lớp đến {{ suspended_until }}
+  do vắng mặt 3 buổi trong 30 ngày.</div>
+{% endif %}
+
 <h2>Lớp đã đặt</h2>
 {% for r in bookings %}
 <div class="card row" data-testid="booking-row" data-booking-id="{{ r.b.id }}">
@@ -14,12 +19,13 @@
     <strong>{{ r.b.studio_class.title }}</strong>
     <div>{{ r.time }}</div>
     <div class="muted">
-      {% if r.b.status == "booked" %}Đã đặt{% elif r.b.status == "cancelled" %}Đã hủy{% else %}Lớp bị hủy{% endif %}
-      · {{ r.b.credits_paid }} buổi</div>
+      <span data-testid="booking-status" data-status="{{ r.b.status }}">{{ r.status }}</span>
+      · {{ r.b.credits_paid }} buổi{% if r.b.refunded_credits %} · đã hoàn {{ r.b.refunded_credits }}{% endif %}</div>
   </div>
   {% if r.cancellable %}
-  <form method="post" action="/bookings/{{ r.b.id }}/cancel">{% csrf_token %}
-    <button class="danger" type="submit" data-testid="btn-cancel-booking">Hủy đặt</button></form>
+  <form method="post" action="/bookings/{{ r.b.id }}/cancel"
+        {% if r.late %}onsubmit="return confirm('Hủy dưới 12 giờ trước giờ học sẽ không được hoàn buổi. Tiếp tục?')"{% endif %}>{% csrf_token %}
+    <button class="danger" type="submit" data-testid="btn-cancel-booking">{% if r.late %}Hủy (không hoàn buổi){% else %}Hủy đặt{% endif %}</button></form>
   {% endif %}
 </div>
 {% empty %}

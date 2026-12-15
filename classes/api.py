@@ -3,13 +3,13 @@ from datetime import timedelta
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from bookings import attendance, waitlist
 from bookings import services as booking_services
-from bookings import waitlist
-from bookings.models import Booking
+from bookings.attendance import roster
 from classes import services
 from classes.models import StudioClass
 from core import clock
-from core.auth import IsAdmin, IsInstructor
+from core.auth import IsAdmin, IsInstructor, IsInstructorOrAdmin
 from core.errors import ApiError
 from core.validation import parse_day
 
@@ -77,15 +77,6 @@ class InstructorClassesView(APIView):
         return Response([services.to_dict(c) for c in services.instructor_upcoming(request.user)])
 
 
-def roster(cls) -> list[dict]:
-    rows = Booking.objects.filter(studio_class=cls, status=Booking.Status.BOOKED).select_related("user")
-    return [
-        {"bookingId": b.id, "memberId": b.user_id, "fullName": b.user.full_name, "email": b.user.email,
-         "bookedAt": clock.iso(b.created_at)}
-        for b in rows.order_by("created_at", "id")
-    ]
-
-
 class InstructorRosterView(APIView):
     permission_classes = [IsInstructor]
 
@@ -94,3 +85,14 @@ class InstructorRosterView(APIView):
         if cls is None:
             raise ApiError(404, "NOT_FOUND", "Không tìm thấy lớp học.")
         return Response({"class": services.to_dict(cls), "roster": roster(cls), "waitlist": waitlist.line_for(cls)})
+
+
+class AttendanceView(APIView):
+    """PUT {bookingId, status: attended|no_show}: the class's instructor or the admin marks one booking."""
+
+    permission_classes = [IsInstructorOrAdmin]
+
+    def put(self, request, pk):
+        d = request.data if isinstance(request.data, dict) else {}
+        booking = attendance.mark(request.user, pk, d.get("bookingId"), d.get("status"))
+        return Response(attendance.roster_row(booking))

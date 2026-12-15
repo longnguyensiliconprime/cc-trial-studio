@@ -56,7 +56,7 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
 ## Credits and payments
 - The balance is cached on the user row (`credit_balance`, with a DB check `>= 0`) next to an append-only
   ledger. Every change goes through `billing.services.adjust_balance`, which locks the user row.
-- Ledger reasons: `purchase`, `booking`, `booking_cancelled`, `class_cancelled`; `ref` is
+- Ledger reasons: `purchase`, `booking`, `booking_cancelled` (not written for a late cancellation), `class_cancelled`; `ref` is
   `checkout:<uuid>` or `booking:<id>`.
 - Packs: `PATCH` may change only `name` and `active`; price and credits are immutable (create a new pack) so
   open checkouts keep meaning. The checkout snapshots credits and price; the webhook amount is checked
@@ -76,7 +76,8 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   and class. Check order: cancelled → started → already booked → full → credits.
 - Cancelling a booking that is not active → 409 `BOOKING_NOT_ACTIVE`. Booking returns 201, cancel 200 with
   the booking. A member can re-book a class after cancelling.
-- Booking statuses: `booked`, `cancelled` (by the member), `class_cancelled` (by the studio).
+- Booking statuses: `booked`, `cancelled` (by the member), `class_cancelled` (by the studio); F2 adds
+  `late_cancelled`, `attended`, `no_show`.
 
 ## Waitlist
 (Feature F1, [spec](spec/f1-waitlist.md).)
@@ -105,8 +106,33 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
 - Waitlist test ids beyond the issue: `waitlist-status` (on `/classes`), `waitlist-row` (on `/me` and
   `/instructor`).
 
+## Cancellation policy, attendance and no-shows
+(Feature F2, [spec](spec/f2-policy.md).)
+- **Statuses.** `Booking` gains `late_cancelled`, `attended`, `no_show` and `refunded_credits` (backfilled to
+  `credits_paid` for earlier cancellations). `booked`, `attended` and `no_show` all *hold a spot*: they count
+  towards `bookedCount`/capacity, block a second booking (the partial unique index covers all three) and are
+  refunded if the studio cancels the class. This matters because marking opens 15 minutes before the start.
+- **Late cancellation** is decided by `startsAt − now < 12 h`; exactly 12 h is still a full refund. A late
+  cancellation writes no ledger entry (nothing moves). The cancellation email says no credits were refunded.
+- **Marking** takes the class row lock, then the member row. Marks can be corrected while the window is open
+  (`attended` ↔ `no_show`); re-sending the same mark is a no-op. Only `booked`/`attended`/`no_show` bookings
+  can be marked. The window is `[start − 15 min, end + 24 h)`; the auto-attend job handles `end + 24 h` onwards,
+  so the two never overlap. Booking rows record `marked_at` and `marked_by` (null for the job).
+- **No-show counting.** A no-show is placed in time by its class's start; three within less than 30 days
+  trigger a suspension. Only no-shows *recorded after the previous suspension started* count, so each
+  suspension needs three fresh ones and an admin lift does not cause an immediate re-suspension. A no-show
+  recorded while a suspension is active neither extends it nor emails again. Correcting a no-show to
+  attended does not lift a suspension that already started (the admin can).
+- **Suspension** is a `bookings.Suspension` row (`started_at` = when the 3rd no-show was recorded,
+  `until` = +7 days, `lifted_at`/`lifted_by`). It blocks only new bookings (checked after `ALREADY_BOOKED`,
+  before `CLASS_FULL`); existing bookings and joining a waitlist are unaffected, but promotion skips the member.
+  Lifting is not retroactive: it does not trigger promotions.
+- `/instructor` lists the instructor's classes until 24 h after their end (the API list still stops at the end).
+  Extra test ids: `roster-status`, `booking-status`, `suspension-banner`.
+
 ## Background jobs and email
-- `jobs/runner.py` lists the job functions (`expire_checkouts`, `send_reminders`, `close_started_waitlists`); each takes the app's "now"
+- `jobs/runner.py` lists the job functions (`expire_checkouts`, `send_reminders`, `close_started_waitlists`,
+  `auto_mark_attended`); each takes the app's "now"
   and returns how many items it handled. `run_worker` runs them all every 30 s (`--once` for a single tick);
   `/__test/jobs/run` calls the same `run_due_jobs()` and reports how many jobs did work.
 - **Reminder window:** a booking is reminded when its class starts between 23h55m and 24h05m from now.

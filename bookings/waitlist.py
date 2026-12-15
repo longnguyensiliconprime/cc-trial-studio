@@ -13,8 +13,8 @@ from django.db.models import Exists, OuterRef
 
 from accounts.models import User
 from billing.services import adjust_balance
-from bookings import services
-from bookings.models import Booking, WaitlistEntry
+from bookings import services, suspensions
+from bookings.models import HELD, Booking, WaitlistEntry
 from classes import services as class_services
 from classes.models import StudioClass
 from core import clock, emails
@@ -51,7 +51,7 @@ def join(user, class_id) -> WaitlistEntry:
     with transaction.atomic():
         cls = services.locked_class(class_id)
         services.check_bookable(cls, clock.now())
-        if Booking.objects.filter(studio_class=cls, status=Booking.Status.BOOKED, user=user).exists():
+        if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
             raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
         if _waiting(cls.id).filter(user=user).exists():
             raise ApiError(409, "ALREADY_WAITLISTED", "Bạn đã ở trong danh sách chờ của lớp này.")
@@ -120,7 +120,7 @@ def lock_members(cls, also=()) -> None:
 
 def promote(cls: StudioClass) -> list[Notice]:
     """Fill free spots from the line. Caller holds the class row lock (and a transaction); returns emails to
-    send after commit. Members short of credits are skipped and stay in line."""
+    send after commit. Members short of credits, or suspended from booking, are skipped and stay in line."""
     now = clock.now()
     if cls.status != StudioClass.Status.SCHEDULED or cls.starts_at <= now:
         return []
@@ -137,6 +137,8 @@ def promote(cls: StudioClass) -> list[Notice]:
         if free <= 0:
             break
         member = User.objects.select_for_update().get(pk=entry.user_id)
+        if suspensions.active(member.id, now):  # skipped silently; keeps their place
+            continue
         if member.credit_balance < cls.credit_cost:
             if not entry.notified:
                 entry.short_notified_at = now

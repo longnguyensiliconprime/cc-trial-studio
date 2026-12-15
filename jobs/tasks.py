@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 
 from billing.models import Checkout
+from bookings.attendance import auto_attend
 from bookings.models import Booking
 from bookings.waitlist import close_started
 from classes.models import StudioClass
@@ -85,3 +86,8 @@ def expire_checkouts(now) -> int:
 def close_started_waitlists(now) -> int:
     """Close the waitlist of every class that has started; each member left in line gets one email."""
     return close_started(now)
+
+
+def auto_mark_attended(now) -> int:
+    """Bookings still unmarked 24 hours after their class ended count as attended."""
+    return auto_attend(now)

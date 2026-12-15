@@ -9,6 +9,9 @@ class Booking(models.Model):
         BOOKED = "booked"
         CANCELLED = "cancelled"  # by the member
         CLASS_CANCELLED = "class_cancelled"  # the studio cancelled the class
+        LATE_CANCELLED = "late_cancelled"  # by the member, less than 12 h before the start: no refund
+        ATTENDED = "attended"
+        NO_SHOW = "no_show"
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bookings")
     studio_class = models.ForeignKey(StudioClass, on_delete=models.CASCADE, related_name="bookings")
@@ -17,13 +20,24 @@ class Booking(models.Model):
     created_at = models.DateTimeField()
     cancelled_at = models.DateTimeField(null=True, blank=True)
     reminder_sent_at = models.DateTimeField(null=True, blank=True)
+    refunded_credits = models.PositiveIntegerField(default=0)
+    # Attendance: who set attended/no_show and when (marked_by is null when the auto-attend job did it).
+    marked_at = models.DateTimeField(null=True, blank=True)
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "studio_class"], condition=models.Q(status="booked"), name="one_active_booking"
+                fields=["user", "studio_class"], condition=models.Q(status__in=["booked", "attended", "no_show"]),
+                name="one_held_booking",
             )
         ]
+
+
+# Statuses that hold a spot in the class: still booked, or already marked at the class.
+HELD = (Booking.Status.BOOKED, Booking.Status.ATTENDED, Booking.Status.NO_SHOW)
 
 
 class WaitlistEntry(models.Model):
@@ -53,3 +67,20 @@ class WaitlistEntry(models.Model):
             )
         ]
         indexes = [models.Index(fields=["studio_class", "status", "id"], name="waitlist_line")]
+
+
+class Suspension(models.Model):
+    """A member may not book from started_at until `until` (3 no-shows in 30 days), unless an admin lifts it."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="suspensions")
+    started_at = models.DateTimeField()
+    until = models.DateTimeField()
+    # The no-show that made it the third one.
+    booking = models.ForeignKey(Booking, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    lifted_at = models.DateTimeField(null=True, blank=True)
+    lifted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "until"], name="suspension_user_until")]
