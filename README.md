@@ -12,6 +12,7 @@ docker compose up --build
 
 - App (web UI + JSON API under `/api`): http://localhost:8080 — health: `/healthz`
 - Mailpit (all outgoing email): http://localhost:8025
+- Pages: `/classes`, `/me` (member), `/admin`, `/instructor`, `/register`, `/login`
 - Admin login: `admin@studio.local` / `admin-password` (override with `ADMIN_EMAIL`, `ADMIN_PASSWORD`)
 
 Configuration is by environment variables with defaults in `docker-compose.yml` (`STUDIO_TIMEZONE`,
@@ -41,8 +42,11 @@ classes/   StudioClass; admin CRUD + cancel, public listing by studio-local days
 billing/   credit packs, checkouts, append-only credit ledger, HMAC-verified idempotent payment webhook;
            fakepay.py = the stand-in external provider served at /fakepay/<checkoutId>
 bookings/  bookings with row locks (class, then member) so capacity and balance hold under concurrency
-jobs/      background job registry; run_due_jobs() is shared by the worker and /__test/jobs/run
+jobs/      reminder (24h ± 5 min, once) and checkout-expiry jobs; run_due_jobs() is shared by the
+           `run_worker` loop (compose service `worker`, every 30 s) and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
 ```
 
-Each app keeps its rules in `services.py`; the DRF views (`api.py`) and the web views both call them.
+Services: `app` (gunicorn, runs migrations on start), `worker` (same image, `manage.py run_worker`),
+`db` (PostgreSQL 16), `mailpit`. Time always comes from `core.clock.now()` so the test clock drives
+both processes. Each app keeps its rules in `services.py`; the DRF views (`api.py`) and the web views both call them.

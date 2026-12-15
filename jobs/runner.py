@@ -3,11 +3,12 @@
 import logging
 
 from core import clock
+from jobs.tasks import expire_checkouts, send_reminders
 
 log = logging.getLogger(__name__)
 
-# Filled in as features land; each entry is a callable(now) -> int.
-JOBS: list = []
+# Each job is a callable(now) -> int (items handled); all run on every tick.
+JOBS = [expire_checkouts, send_reminders]
 
 
 def run_due_jobs() -> int:

@@ -42,7 +42,7 @@
 <div class="card"><table>
   <tr><th>Thời gian</th><th>Thay đổi</th><th>Lý do</th></tr>
   {% for l in ledger %}
-  <tr><td>{{ l.at|date:"d/m/Y H:i" }}</td><td>{% if l.delta > 0 %}+{% endif %}{{ l.delta }}</td><td>{{ l.reason }}</td></tr>
+  <tr><td>{{ l.l.at|date:"d/m/Y H:i" }}</td><td>{% if l.l.delta > 0 %}+{% endif %}{{ l.l.delta }}</td><td>{{ l.reason }}</td></tr>
   {% empty %}<tr><td colspan="3" class="muted">Chưa có giao dịch.</td></tr>{% endfor %}
 </table></div>
 {% endblock %}

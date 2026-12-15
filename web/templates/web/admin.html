@@ -1,0 +1,89 @@
+{% extends "web/base.html" %}
+{% block title %}Quản trị{% endblock %}
+{% block content %}
+<h1>Quản trị</h1>
+
+<div class="card" id="class-form">
+  <h2 style="margin-top:0">{% if editing %}Sửa lớp “{{ editing.title }}”{% else %}Thêm lớp mới{% endif %}</h2>
+  <form method="post" action="{% if editing %}/admin/classes/{{ editing.id }}{% else %}/admin/classes{% endif %}">
+    {% csrf_token %}
+    <label for="f-title">Tên lớp</label>
+    <input id="f-title" name="title" data-testid="input-title" value="{{ form.title|default:'' }}" required>
+    <label for="f-desc">Mô tả</label>
+    <textarea id="f-desc" name="description" rows="2" data-testid="input-description">{{ form.description|default:'' }}</textarea>
+    <div class="grid2">
+      <div><label for="f-start">Bắt đầu (giờ Việt Nam)</label>
+        <input id="f-start" type="datetime-local" name="starts_at" data-testid="input-starts-at" value="{{ form.starts_at|default:'' }}" required></div>
+      <div><label for="f-instr">Giảng viên</label>
+        <select id="f-instr" name="instructor" data-testid="select-instructor" required>
+          <option value="">— Chọn giảng viên —</option>
+          {% for i in instructors %}<option value="{{ i.id }}" {% if form.instructor|stringformat:"s" == i.id|stringformat:"s" %}selected{% endif %}>{{ i.full_name }}</option>{% endfor %}
+        </select></div>
+      <div><label for="f-dur">Thời lượng (phút)</label>
+        <input id="f-dur" type="number" min="15" max="240" name="duration" data-testid="input-duration" value="{{ form.duration|default:'' }}"></div>
+      <div><label for="f-cap">Sức chứa</label>
+        <input id="f-cap" type="number" min="1" max="100" name="capacity" data-testid="input-capacity" value="{{ form.capacity|default:'' }}"></div>
+      <div><label for="f-cost">Số buổi mỗi lượt</label>
+        <input id="f-cost" type="number" min="1" name="credit_cost" data-testid="input-credit-cost" value="{{ form.credit_cost|default:'' }}"></div>
+    </div>
+    <p><button type="submit" data-testid="btn-save">Lưu lớp</button>
+      {% if editing %}<a class="btn secondary" href="/admin">Bỏ qua</a>{% endif %}</p>
+  </form>
+</div>
+
+<h2>Lớp sắp tới</h2>
+{% for it in classes %}
+<div class="card row" data-testid="admin-class-row" data-class-id="{{ it.c.id }}">
+  <div>
+    <strong data-testid="class-title">{{ it.c.title }}</strong>{% if it.c.status == "cancelled" %} <span class="muted">· Đã hủy</span>{% endif %}
+    <div data-testid="class-time">{{ it.time }}</div>
+    <div class="muted">{{ it.c.instructor.full_name }} · {{ it.c.booked_count }}/{{ it.c.capacity }} chỗ · {{ it.c.credit_cost }} buổi</div>
+  </div>
+  {% if it.c.status == "scheduled" %}
+  <div class="row" style="justify-content:flex-end">
+    <a class="btn secondary" href="/admin?edit={{ it.c.id }}#class-form" data-testid="btn-edit-class">Sửa</a>
+    {% if it.c.booked_count == 0 %}
+    <form method="post" action="/admin/classes/{{ it.c.id }}/delete">{% csrf_token %}
+      <button class="secondary" type="submit" data-testid="btn-delete-class">Xóa</button></form>
+    {% endif %}
+    <form method="post" action="/admin/classes/{{ it.c.id }}/cancel" data-confirm="Hủy lớp và hoàn buổi cho học viên?">{% csrf_token %}
+      <button class="danger" type="submit" data-testid="btn-cancel-class">Hủy lớp</button></form>
+  </div>
+  {% endif %}
+</div>
+{% empty %}<p class="muted">Chưa có lớp nào.</p>{% endfor %}
+
+<h2 id="packs">Gói buổi tập</h2>
+<div class="card">
+  <form method="post" action="/admin/packs" class="grid2">{% csrf_token %}
+    <div><label for="p-name">Tên gói</label><input id="p-name" name="name" data-testid="input-pack-name" required></div>
+    <div><label for="p-credits">Số buổi</label><input id="p-credits" type="number" min="1" name="credits" data-testid="input-pack-credits" required></div>
+    <div><label for="p-price">Giá (VND)</label><input id="p-price" type="number" min="1" name="price" data-testid="input-pack-price" required></div>
+    <div style="align-self:end"><p><button type="submit" data-testid="btn-save-pack">Thêm gói</button></p></div>
+  </form>
+  <table>
+    {% for it in packs %}
+    <tr data-testid="admin-pack-row"><td>{{ it.p.name }}</td><td>{{ it.p.credits }} buổi</td><td>{{ it.price }}</td>
+      <td><form method="post" action="/admin/packs/{{ it.p.id }}/active">{% csrf_token %}
+        <input type="hidden" name="active" value="{% if it.p.active %}0{% else %}1{% endif %}">
+        <button class="secondary" type="submit" data-testid="btn-toggle-pack">{% if it.p.active %}Ngừng bán{% else %}Mở bán{% endif %}</button>
+      </form></td></tr>
+    {% empty %}<tr><td class="muted">Chưa có gói.</td></tr>{% endfor %}
+  </table>
+</div>
+
+<h2 id="instructors">Giảng viên</h2>
+<div class="card">
+  <form method="post" action="/admin/instructors" class="grid2">{% csrf_token %}
+    <div><label for="i-name">Họ tên</label><input id="i-name" name="fullName" data-testid="input-instructor-name" required></div>
+    <div><label for="i-email">Email</label><input id="i-email" type="email" name="email" data-testid="input-instructor-email" required></div>
+    <div><p><button type="submit" data-testid="btn-invite-instructor">Gửi lời mời</button></p></div>
+  </form>
+  <ul>{% for i in instructors %}<li>{{ i.full_name }} · <span class="muted">{{ i.email }}</span></li>{% endfor %}</ul>
+</div>
+<script>
+document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+  f.addEventListener("submit", function (e) { if (!window.confirm(f.dataset.confirm)) e.preventDefault(); });
+});
+</script>
+{% endblock %}

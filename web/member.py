@@ -76,6 +76,10 @@ def book_action(request, pk):
                lambda b: f"Đã đặt lớp \"{b.studio_class.title}\".", back)
 
 
+REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled": "Hủy đặt (hoàn)",
+           "class_cancelled": "Lớp bị hủy (hoàn)"}
+
+
 @role_required("member")
 def me_page(request):
     now = clock.now()
@@ -87,7 +91,8 @@ def me_page(request):
         "bookings": rows,
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in CreditPack.objects.filter(active=True)
                   .order_by("price_vnd", "id")],
-        "ledger": request.user.ledger.all()[:20],
+        "ledger": [{"l": entry, "reason": REASONS.get(entry.reason, entry.reason)}
+                   for entry in request.user.ledger.all()[:20]],
     }
     return render(request, "web/me.html", ctx)
 

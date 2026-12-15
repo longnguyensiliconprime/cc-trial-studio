@@ -37,6 +37,7 @@ services:
 
   app:
     build: .
+    restart: unless-stopped
     environment: *app-env
     ports:
       - "8080:8080"
@@ -50,6 +51,15 @@ services:
       interval: 3s
       timeout: 3s
       retries: 40
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["python", "manage.py", "run_worker"]
+    environment: *app-env
+    depends_on:
+      app:
+        condition: service_healthy  # app has applied migrations
 
 volumes:
   pgdata:
