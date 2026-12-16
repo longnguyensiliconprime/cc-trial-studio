@@ -113,19 +113,20 @@ def _active_bookings(cls) -> int:
     return cls.bookings.filter(status__in=HELD).count()
 
 
-def apply_changes(cls: StudioClass, values: dict) -> list:
+def apply_changes(cls: StudioClass, values: dict, conflicts_checked: bool = False) -> list:
     """The one write path for changing an existing class; returns notices to send after commit.
 
     Call it inside a transaction with the class row already locked (`_lock`/`lock_many`) and `values` already
     validated (model attribute names). It checks capacity against active bookings, saves, and promotes the
     waitlist into new spots. Both `update_class` (scope=one) and `series.update_future` (scope=future) call it
     for every class they change, so hooks that must run on any class change (e.g. emails to booked members)
-    belong here.
+    belong here. `conflicts_checked`: the caller already ran conflicts.check_edits for its whole batch.
     """
     booked = _active_bookings(cls)
     if values.get("capacity", cls.capacity) < booked:
         raise validation_error({"capacity": f"Đã có {booked} người đặt."})
-    conflicts.check_edit(cls, values)  # F3-B: 409 INSTRUCTOR_CONFLICT; locks the instructor row
+    if not conflicts_checked:
+        conflicts.check_edit(cls, values)  # F3-B: 409 INSTRUCTOR_CONFLICT; locks the instructor row
     before = class_changes.snapshot(cls)
     old_capacity = cls.capacity
     StudioClass.objects.filter(pk=cls.pk).update(**values)

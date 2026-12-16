@@ -40,6 +40,15 @@ Every booking object (`GET /api/me/bookings`, the cancel response, …) gains:
   `scheduled` classes count, and a class never conflicts with itself.
 - `PATCH` check order: 404 → 422 → `CLASS_CANCELLED` → `INSTRUCTOR_CONFLICT`.
 
+### Recurring series ([F3-A](f3-a.md))
+- `POST /api/admin/series`: if any occurrence it would create clashes → 409 `INSTRUCTOR_CONFLICT` listing
+  every clashing class (over all occurrences, each once, by start); no series and no class is created.
+- `PATCH /api/admin/classes/{id}?scope=future`: the new slots of all affected occurrences are checked together,
+  after `SERIES_EDIT_CONFLICT`. Check order: 404 → 422 → `CLASS_CANCELLED` → `SERIES_EDIT_CONFLICT` →
+  `INSTRUCTOR_CONFLICT`; all or nothing. The 409 lists every clash, not only the first occurrence's.
+- The `extend_series` job never creates an overlap: an occurrence whose slot clashes is skipped (not created)
+  and a warning is logged; the job carries on with the rest.
+
 ## Web UI
 - `/me?cancel={id}`: `cancel-refund-preview` (`data-refund`) shows 100% with "(lớp đã đổi giờ: hoàn 100%)" while
   the window is open, matching what the server gives.
@@ -68,8 +77,17 @@ Every booking object (`GET /api/me/bookings`, the cancel response, …) gains:
 - **Conflict check scope.** On edits it runs only when the instructor, start or duration actually changes, so
   overlaps created before this rule don't block unrelated edits (title, capacity). It covers classes in the past
   too: any two scheduled classes of one instructor must not overlap.
-- **Locks.** Class row → the instructor's user row (`classes.conflicts.check_instructor_free`, also taken in
+- **Locks.** (Series row →) class row(s) → the instructor's user row(s), in id order (`classes.conflicts.check_instructor_free`, also taken in
   `create_class`, which has no class row yet) → affected members' rows in id order (`bookings.class_changes`),
   before the capacity-increase promotion, so all member locks are still taken in one id order.
+- **Series: skipped occurrences.** An occurrence the extend job skips still counts towards the series' `count`
+  and its date is never retried, like a deleted occurrence (F3-A); the admin can add a one-off class if wanted.
+  The check lives in `series.create_occurrence`, the single factory, so `POST /series` and the job share it:
+  `POST` gathers all skipped slots and rejects the whole series.
+- **Series: `scope=future` moves.** Classes moving in the same edit are left out of the clash query (a class
+  must not clash with the *old* place of a sibling that is about to move too, e.g. a late-evening series moved
+  across midnight) and are compared with each other's *new* place instead. Classes not moving (earlier
+  occurrences, other classes) count where they are. The batch check runs once before any class is changed;
+  `apply_changes` then skips its per-class check (`conflicts_checked=True`).
 - **Admin edits a class that has started.** Allowed as before and members are still emailed. A window may be
   recorded, but it has no effect because cancelling a started class is refused (409 `CLASS_STARTED`).

@@ -1,7 +1,7 @@
 """F3-B: changes to a booked class (notice email, 48-hour free cancel) and the instructor overlap rule."""
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -432,3 +432,138 @@ def test_concurrent_overlapping_creates_let_only_one_through(instructor):
         t.join()
     assert sorted(results) == ["INSTRUCTOR_CONFLICT"] * (n - 1) + ["ok"]
     assert StudioClass.objects.count() == 1
+
+
+# --- stage 2: INSTRUCTOR_CONFLICT on recurring series ----------------------------------------------------------
+
+def _local(*args):
+    return datetime(*args, tzinfo=clock.studio_tz())
+
+
+@pytest.fixture
+def monday():
+    clock.set_override(_local(2030, 3, 4, 6, 0))
+
+
+def _series(admin_api, instructor, expect=201, **kw):
+    body = {"title": "Yoga sáng", "description": "", "instructorId": instructor.id, "weekdays": [1, 3],
+            "localTime": "07:00", "durationMinutes": 60, "capacity": 10, "creditCost": 1,
+            "startDate": "2030-03-04", "count": 6} | kw
+    r = admin_api.post("/api/admin/series", body, format="json")
+    assert r.status_code == expect, r.json()
+    return r.json()
+
+
+def _future(admin_api, class_id, **body):
+    return admin_api.patch(f"/api/admin/classes/{class_id}?scope=future", body, format="json")
+
+
+def test_series_that_clashes_is_rejected_whole_listing_every_clash(admin_api, instructor, monday, make_class,
+                                                                   make_user):
+    a = make_class(starts_at=_local(2030, 3, 6, 7, 30))  # Wednesday, inside the 07:00-08:00 occurrence
+    b = make_class(starts_at=_local(2030, 3, 18, 6, 0), duration_minutes=90)  # Monday, overlaps by 30 min
+    make_class(starts_at=_local(2030, 3, 11, 8, 0))  # back to back with an occurrence: fine
+    make_class(instructor=make_user("instructor"), starts_at=_local(2030, 3, 13, 7, 0))  # someone else
+    make_class(starts_at=_local(2030, 3, 20, 7, 0), status=StudioClass.Status.CANCELLED)  # cancelled: ignored
+    before = StudioClass.objects.count()
+
+    err = _series(admin_api, instructor, expect=409)["error"]
+    assert err["code"] == "INSTRUCTOR_CONFLICT"
+    assert [c["id"] for c in err["classes"]] == [a.id, b.id]
+    assert set(err["classes"][0]) == {"id", "title", "startsAt", "endsAt"}
+    from classes.models import Series
+
+    assert Series.objects.count() == 0 and StudioClass.objects.count() == before  # nothing created
+
+    assert _series(admin_api, instructor, localTime="09:00")["classes"]  # a free time works
+
+
+def test_series_validation_comes_before_the_conflict(admin_api, instructor, monday, make_class):
+    make_class(starts_at=_local(2030, 3, 4, 7, 0))
+    r = admin_api.post("/api/admin/series", {"instructorId": instructor.id, "weekdays": [1], "localTime": "07:00",
+                                             "startDate": "2030-03-04", "count": 2}, format="json")
+    assert r.status_code == 422
+
+
+def test_extend_job_skips_a_clashing_occurrence_and_logs(client, admin_api, instructor, monday, make_class, caplog):
+    s = _series(admin_api, instructor, count=None, endDate="2030-12-31")
+    last = max(c["startsAt"] for c in s["classes"])
+    assert last.startswith("2030-04-29")  # generated through today + 8 weeks
+    busy = make_class(title="Lớp riêng", starts_at=_local(2030, 5, 1, 6, 30))  # Wed 05-01, 06:30-07:30
+
+    clock.set_override(_local(2030, 3, 11, 6, 0))  # one week later: the job adds 05-01 (clash) and 05-06
+    with caplog.at_level("WARNING", logger="classes.series"):
+        assert client.post("/__test/jobs/run").status_code == 200
+    days = sorted(c.slot_date.isoformat() for c in StudioClass.objects.filter(series_id=s["id"]))
+    assert "2030-05-01" not in days and days[-1] == "2030-05-06"
+    assert [str(busy.id) in r.getMessage() and "2030-05-01" in r.getMessage() for r in caplog.records] == [True]
+    assert StudioClass.objects.filter(instructor=instructor, starts_at__date__gte="2030-04-30").count() == 2
+
+    caplog.clear()  # the skipped date is never retried
+    client.post("/__test/jobs/run")
+    assert not caplog.records
+
+
+def test_scope_future_conflict_lists_every_clash_and_changes_nothing(admin_api, instructor, monday, make_class):
+    s = _series(admin_api, instructor)
+    ids = [c["id"] for c in s["classes"]]
+    a = make_class(starts_at=_local(2030, 3, 11, 9, 30))  # Monday
+    b = make_class(starts_at=_local(2030, 3, 20, 8, 45))  # Wednesday
+    before = list(StudioClass.objects.order_by("pk").values())
+    r = _future(admin_api, ids[1], startsAt="2030-03-06T09:00:00+07:00")  # 09:00-10:00 from Wed 03-06 on
+    assert r.status_code == 409
+    err = r.json()["error"]
+    assert err["code"] == "INSTRUCTOR_CONFLICT" and [c["id"] for c in err["classes"]] == [a.id, b.id]
+    assert list(StudioClass.objects.order_by("pk").values()) == before
+
+
+def test_scope_future_instructor_change_into_a_busy_instructor(admin_api, instructor, monday, make_class,
+                                                              make_user):
+    s = _series(admin_api, instructor)
+    ids = [c["id"] for c in s["classes"]]
+    other = make_user("instructor")
+    busy = make_class(instructor=other, starts_at=_local(2030, 3, 13, 7, 15))
+    err = _future(admin_api, ids[1], instructorId=other.id).json()["error"]
+    assert (err["code"], [c["id"] for c in err["classes"]]) == ("INSTRUCTOR_CONFLICT", [busy.id])
+    assert _future(admin_api, ids[4], instructorId=other.id).status_code == 200  # 03-18 on: free
+
+
+def test_scope_future_series_edit_conflict_comes_first(admin_api, instructor, monday, make_class, booked):
+    s = _series(admin_api, instructor)
+    ids = [c["id"] for c in s["classes"]]
+    booked(StudioClass.objects.get(pk=ids[3]))
+    make_class(starts_at=_local(2030, 3, 11, 9, 0))
+    r = _future(admin_api, ids[1], startsAt="2030-03-06T09:00:00+07:00")
+    assert r.json()["error"]["code"] == "SERIES_EDIT_CONFLICT"
+
+
+def test_scope_future_moving_siblings_do_not_clash_with_their_old_places(admin_api, instructor, monday):
+    """Daily 00:30-02:30; moving to 23:00 (same date) puts each class on top of the next day's old slot, which
+    moves too. Checking one class at a time would report a false conflict."""
+    s = _series(admin_api, instructor, weekdays=[1, 2, 3, 4, 5, 6, 7], localTime="00:30", durationMinutes=120,
+                startDate="2030-03-05", count=4)
+    ids = [c["id"] for c in s["classes"]]
+    r = _future(admin_api, ids[0], startsAt="2030-03-05T23:00:00+07:00")
+    assert r.status_code == 200, r.json()
+    assert [clock.local(c.starts_at).strftime("%d %H:%M") for c in StudioClass.objects.order_by("slot_date")] == [
+        "05 23:00", "06 23:00", "07 23:00", "08 23:00"]
+
+
+def test_scope_future_still_clashes_with_an_earlier_sibling_that_stays(admin_api, instructor, monday):
+    s = _series(admin_api, instructor, weekdays=[1, 2, 3, 4, 5, 6, 7], localTime="23:00", durationMinutes=120,
+                startDate="2030-03-05", count=4)
+    ids = [c["id"] for c in s["classes"]]
+    r = _future(admin_api, ids[1], startsAt="2030-03-06T00:30:00+07:00")  # into 03-05 23:00-01:00, not moving
+    assert r.status_code == 409
+    assert [c["id"] for c in r.json()["error"]["classes"]] == [ids[0]]
+
+
+def test_scope_future_catches_siblings_clashing_with_each_other(admin_api, instructor, monday):
+    s = _series(admin_api, instructor, weekdays=[1, 2, 3, 4, 5, 6, 7], count=3, startDate="2030-03-05")
+    ids = [c["id"] for c in s["classes"]]
+    # An earlier one-off move puts the second occurrence on the first one's day, after it.
+    assert _patch(admin_api, StudioClass.objects.get(pk=ids[1]),
+                  startsAt="2030-03-05T09:00:00+07:00").status_code == 200
+    r = _future(admin_api, ids[0], durationMinutes=180)  # 07:00-10:00 and 09:00-12:00: both moving
+    assert r.status_code == 409
+    assert [c["id"] for c in r.json()["error"]["classes"]] == [ids[0], ids[1]]
