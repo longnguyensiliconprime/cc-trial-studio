@@ -7,6 +7,35 @@
   <div style="font-size:1.8rem;font-weight:700" data-testid="credit-balance">{{ credits.balance }}</div>
 </div>
 
+<h2>Gói thành viên</h2>
+{% if membership %}
+<div class="card row" data-testid="membership-card">
+  <div>
+    <strong>{{ membership.m.plan.name }}</strong>
+    <span data-testid="membership-status" data-status="{{ membership.m.status }}">· {{ membership.status }}</span>
+    <div class="muted">Kỳ hiện tại đến {{ membership.period_end }} · tối đa {{ membership.m.max_bookings_per_day }} lớp/ngày,
+      không trừ buổi</div>
+    {% if membership.live %}<div class="muted">{% if membership.m.auto_renew %}Tự động gia hạn{% else %}Không tự động gia hạn{% endif %}
+      · dùng được đến {{ membership.until }}</div>{% endif %}
+  </div>
+  {% if membership.live %}
+  <form method="post" action="/me/membership/auto-renew">{% csrf_token %}
+    <input type="hidden" name="autoRenew" value="{% if membership.m.auto_renew %}0{% else %}1{% endif %}">
+    <button class="secondary" type="submit" data-testid="btn-auto-renew" data-auto-renew="{{ membership.m.auto_renew|yesno:'on,off' }}">
+      {% if membership.m.auto_renew %}Tắt tự động gia hạn{% else %}Bật tự động gia hạn{% endif %}</button></form>
+  {% endif %}
+</div>
+{% endif %}
+{% for it in plans %}
+<div class="card row" data-testid="plan-row" data-plan-id="{{ it.p.id }}">
+  <div><strong>{{ it.p.name }}</strong>
+    <div class="muted">{{ it.price }}/tháng · tối đa {{ it.p.max_bookings_per_day }} lớp/ngày</div></div>
+  <form method="post" action="/plans/{{ it.p.id }}/subscribe">{% csrf_token %}
+    <button type="submit" data-testid="btn-subscribe">Đăng ký</button></form>
+</div>
+{% empty %}{% if not membership.live %}<p class="muted">Hiện chưa có gói thành viên nào.</p>{% endif %}
+{% endfor %}
+
 {% if suspended_until %}
 <div class="card" data-testid="suspension-banner">Tài khoản tạm khóa đặt lớp đến {{ suspended_until }}
   do vắng mặt 3 buổi trong 30 ngày.</div>
@@ -20,7 +49,7 @@
     <div>{{ r.time }}</div>
     <div class="muted">
       <span data-testid="booking-status" data-status="{{ r.b.status }}">{{ r.status }}</span>
-      · {{ r.b.credits_paid }} buổi{% if r.b.refunded_credits %} · đã hoàn {{ r.b.refunded_credits }}{% endif %}</div>
+      · {% if r.b.membership_id %}gói thành viên{% else %}{{ r.b.credits_paid }} buổi{% endif %}{% if r.b.refunded_credits %} · đã hoàn {{ r.b.refunded_credits }}{% endif %}</div>
   </div>
   {% if r.cancellable %}{% if r.refund is not None %}
   <form method="post" action="/bookings/{{ r.b.id }}/cancel" data-testid="cancel-confirm">{% csrf_token %}

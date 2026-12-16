@@ -178,3 +178,7 @@ F3's choices are kept in each feature's spec:
 - Recurring classes: [spec/f3-a.md → Decisions](spec/f3-a.md#decisions)
 - Changes to a booked class: [spec/f3-b.md → Decisions](spec/f3-b.md#decisions)
 - Calendar: [spec/f3-c.md → Decisions](spec/f3-c.md#decisions)
+
+## F4
+Membership choices are in [spec/f4-membership.md → Decisions](spec/f4-membership.md#decisions). New endpoints
+are documented in [api.md](api.md).

@@ -9,10 +9,12 @@ from django.db.models import Exists, OuterRef
 from billing.models import Checkout
 from bookings.attendance import auto_attend
 from bookings.models import Booking
+from bookings.services import cancel_after_expiry
 from bookings.waitlist import close_started, expire_offers
 from classes import series
 from classes.models import StudioClass
 from core import clock, emails
+from memberships import services as memberships
 
 log = logging.getLogger(__name__)
 
@@ -102,3 +104,18 @@ def expire_waitlist_offers(now) -> int:
 def extend_series(now) -> int:
     """Keep every recurring series generated 8 weeks ahead (studio-local dates)."""
     return series.extend_all(now)
+
+
+def renew_memberships(now) -> int:
+    """From 3 days before a membership's period ends, ask FakePay to charge the next month; retry daily."""
+    return memberships.attempt_renewals(now)
+
+
+def advance_memberships(now) -> int:
+    """Period over without renewal -> grace (3 days) -> expired; no auto-renew -> expired at the period end."""
+    return memberships.advance_statuses(now)
+
+
+def cancel_expired_membership_bookings(now) -> int:
+    """Bookings made through an expired membership, for classes from the expiry on, are cancelled (email)."""
+    return cancel_after_expiry(now)

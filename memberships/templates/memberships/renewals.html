@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FakePay · Gia hạn</title>
+<style>
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#1d2a5b;color:#222;padding:16px}
+.box{background:#fff;border-radius:14px;padding:22px;max-width:560px;margin:0 auto}
+.logo{font-weight:800;color:#1d2a5b;font-size:1.3rem}
+.row{border-top:1px solid #ddd;padding:10px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+form{margin:0}button{padding:10px 14px;border:0;border-radius:8px;font:inherit;color:#fff;cursor:pointer}
+.ok{background:#1e7a3c}.ko{background:#b3261e}.muted{color:#666;font-size:.9rem}
+.toast{padding:8px 12px;border-radius:8px;color:#fff;margin:8px 0}.toast-success{background:#1e7a3c}.toast-error{background:#b3261e}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo">FakePay</div>
+  <p class="muted">Gia hạn gói thành viên đang chờ kết quả (môi trường thử nghiệm)</p>
+  {% for m in messages %}<div class="toast toast-{% if m.level_tag == 'error' %}error{% else %}success{% endif %}"
+    data-testid="toast-{% if m.level_tag == 'error' %}error{% else %}success{% endif %}">{{ m }}</div>{% endfor %}
+  {% for it in rows %}
+  <div class="row" data-testid="renewal-row" data-membership-id="{{ it.r.membership_id }}">
+    <div>{{ it.r.membership.user.email }} · {{ it.r.membership.plan.name }}<div class="muted">{{ it.amount }} · {{ it.r.id }}</div></div>
+    <div style="display:flex;gap:6px">
+      <form method="post" action="/fakepay/renewals/{{ it.r.id }}/success">{% csrf_token %}
+        <button class="ok" type="submit" data-testid="fakepay-renewal-success">Thành công</button></form>
+      <form method="post" action="/fakepay/renewals/{{ it.r.id }}/fail">{% csrf_token %}
+        <button class="ko" type="submit" data-testid="fakepay-renewal-fail">Thất bại</button></form>
+    </div>
+  </div>
+  {% empty %}<p class="muted">Không có lượt gia hạn nào đang chờ.</p>{% endfor %}
+</div>
+</body>
+</html>

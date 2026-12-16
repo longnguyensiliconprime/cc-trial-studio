@@ -13,11 +13,16 @@ from billing.models import Checkout, CreditLedger, CreditPack, PaymentEvent
 from core import clock, emails
 from core.errors import ApiError
 from core.validation import BIGINT_MAX, Fields
+from memberships import services as memberships
 
 log = logging.getLogger(__name__)
 CHECKOUT_TTL = timedelta(minutes=30)
 MAX_PRICE_VND = 10**12
-EVENT_TYPES = ("checkout.succeeded", "checkout.failed")
+# Event types for a checkout, by what was bought; renewal events refer to a membership renewal attempt (F4).
+CHECKOUT_TYPES = {"checkout.succeeded": "pack", "checkout.failed": "pack",
+                  "subscription.succeeded": "plan", "subscription.failed": "plan"}
+RENEWAL_TYPES = ("renewal.succeeded", "renewal.failed")
+EVENT_TYPES = (*CHECKOUT_TYPES, *RENEWAL_TYPES)
 
 
 def vnd(amount: int) -> str:
@@ -108,59 +113,88 @@ def _parse_event(raw: bytes) -> dict:
         raise ApiError(400, "BAD_REQUEST", "JSON không hợp lệ.") from None
     f = Fields(data)
     f.text("eventId", "event_id")
-    f.text("checkoutId", "checkout_ref", max_len=100)
     f.integer("amountVnd", "amount_vnd", hi=BIGINT_MAX)
-    if not isinstance(data, dict) or data.get("type") not in EVENT_TYPES:
-        f.error("type", "Phải là checkout.succeeded hoặc checkout.failed.")
+    type_ = data.get("type") if isinstance(data, dict) else None
+    if type_ not in EVENT_TYPES:
+        f.error("type", "Phải là một trong: " + ", ".join(EVENT_TYPES) + ".")
     else:
-        f.out["type"] = data["type"]
+        f.out["type"] = type_
+    if type_ in RENEWAL_TYPES:
+        f.text("renewalId", "checkout_ref", max_len=100)
+        f.integer("membershipId", "membership_id", lo=1, hi=BIGINT_MAX)
+    else:
+        f.text("checkoutId", "checkout_ref", max_len=100)
     return f.check()
 
 
 def handle_webhook(raw: bytes, signature: str | None) -> str:
-    """Process one FakePay delivery; returns the outcome. The only code path that grants purchased credits."""
+    """Process one FakePay delivery; returns the outcome. The only code path that grants purchased credits,
+    starts a membership or renews one."""
     if not signature or not hmac.compare_digest(signature.strip().lower(), sign(raw)):
         raise ApiError(401, "INVALID_SIGNATURE", "Chữ ký webhook không hợp lệ.")
     ev = _parse_event(raw)
+    membership_id = ev.pop("membership_id", None)
     now = clock.now()
-    paid = None
+    paid = notice = None
     with transaction.atomic():
         try:
             with transaction.atomic():
                 event = PaymentEvent.objects.create(received_at=now, **ev)
         except IntegrityError:
             return "duplicate"
-        try:
-            checkout = Checkout.objects.select_for_update().filter(pk=uuid.UUID(ev["checkout_ref"])).first()
-        except ValueError:
-            checkout = None
-        if checkout is None:
-            outcome = "unknown_checkout"
-        elif checkout.status != Checkout.Status.PENDING:
-            outcome = f"ignored_{checkout.status}"
-        elif checkout.expires_at <= now:
-            checkout.status = Checkout.Status.EXPIRED
-            checkout.save(update_fields=["status"])
-            outcome = "ignored_expired"
-        elif ev["type"] == "checkout.failed":
-            checkout.status = Checkout.Status.FAILED
-            checkout.save(update_fields=["status"])
-            outcome = "failed"
-        elif ev["amount_vnd"] != checkout.amount_vnd:
-            outcome = "amount_mismatch"
+        if ev["type"] in RENEWAL_TYPES:
+            outcome, notice = memberships.on_renewal_event(ev | {"membership_id": membership_id}, now)
+        else:
+            outcome, paid, notice = _on_checkout_event(ev, now)
+        event.outcome = outcome
+        event.save(update_fields=["outcome"])
+    level = logging.INFO if outcome in ("paid", "failed", "renewed", "renewal_failed") else logging.WARNING
+    log.log(level, "fakepay webhook event=%s type=%s ref=%s amount=%s outcome=%s",
+            ev["event_id"], ev["type"], ev["checkout_ref"], ev["amount_vnd"], outcome)
+    if paid:
+        _send_receipt(paid)
+    if notice:
+        notice()
+    return outcome
+
+
+def _on_checkout_event(ev, now):
+    """A checkout/subscription event; returns (outcome, pack checkout to send a receipt for, other email)."""
+    paid = notice = None
+    try:
+        checkout = Checkout.objects.select_for_update().filter(pk=uuid.UUID(ev["checkout_ref"])).first()
+    except ValueError:
+        checkout = None
+    if checkout is None:
+        outcome = "unknown_checkout"
+    elif checkout.status != Checkout.Status.PENDING:
+        outcome = f"ignored_{checkout.status}"
+    elif checkout.expires_at <= now:
+        checkout.status = Checkout.Status.EXPIRED
+        checkout.save(update_fields=["status"])
+        outcome = "ignored_expired"
+    elif CHECKOUT_TYPES[ev["type"]] != ("plan" if checkout.plan_id else "pack"):
+        outcome = "type_mismatch"
+    elif ev["type"].endswith(".failed"):
+        checkout.status = Checkout.Status.FAILED
+        checkout.save(update_fields=["status"])
+        outcome = "failed"
+    elif ev["amount_vnd"] != checkout.amount_vnd:
+        outcome = "amount_mismatch"
+    elif checkout.plan_id:
+        m = memberships.activate(checkout, now)
+        if m is None:
+            outcome = "already_subscribed"
         else:
             checkout.status, checkout.paid_at = Checkout.Status.PAID, now
             checkout.save(update_fields=["status", "paid_at"])
-            adjust_balance(checkout.user_id, checkout.credits, "purchase", f"checkout:{checkout.id}")
-            outcome, paid = "paid", checkout
-        event.outcome = outcome
-        event.save(update_fields=["outcome"])
-    level = logging.INFO if outcome in ("paid", "failed") else logging.WARNING
-    log.log(level, "fakepay webhook event=%s checkout=%s amount=%s outcome=%s",
-            ev["event_id"], ev["checkout_ref"], ev["amount_vnd"], outcome)
-    if paid:
-        _send_receipt(paid)
-    return outcome
+            outcome, notice = "paid", memberships.receipt(m, checkout.amount_vnd, checkout.id, renewed=False)
+    else:
+        checkout.status, checkout.paid_at = Checkout.Status.PAID, now
+        checkout.save(update_fields=["status", "paid_at"])
+        adjust_balance(checkout.user_id, checkout.credits, "purchase", f"checkout:{checkout.id}")
+        outcome, paid = "paid", checkout
+    return outcome, paid, notice
 
 
 def _send_receipt(c: Checkout) -> None:

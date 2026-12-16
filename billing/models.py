@@ -21,14 +21,30 @@ class Checkout(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="checkouts")
-    pack = models.ForeignKey(CreditPack, on_delete=models.PROTECT, related_name="checkouts")
-    # Snapshot of the pack at checkout time: the webhook amount is checked against amount_vnd.
-    credits = models.PositiveIntegerField()
+    # Exactly one of pack (credits) and plan (a membership, F4) is set.
+    pack = models.ForeignKey(CreditPack, on_delete=models.PROTECT, related_name="checkouts", null=True, blank=True)
+    plan = models.ForeignKey("memberships.Plan", on_delete=models.PROTECT, related_name="checkouts", null=True,
+                             blank=True)
+    # Snapshot of the pack or plan at checkout time: the webhook amount is checked against amount_vnd.
+    credits = models.PositiveIntegerField()  # 0 for a plan
     amount_vnd = models.PositiveBigIntegerField()
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField()
     expires_at = models.DateTimeField(db_index=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(pack__isnull=False, plan__isnull=True)
+                | models.Q(pack__isnull=True, plan__isnull=False),
+                name="checkout_pack_xor_plan",
+            )
+        ]
+
+    @property
+    def item_name(self) -> str:
+        return self.pack.name if self.pack_id else self.plan.name
 
 
 class PaymentEvent(models.Model):
