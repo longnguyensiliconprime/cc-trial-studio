@@ -10,6 +10,7 @@ from billing.models import Checkout
 from bookings.attendance import auto_attend
 from bookings.models import Booking
 from bookings.waitlist import close_started, expire_offers
+from classes import series
 from classes.models import StudioClass
 from core import clock, emails
 
@@ -96,3 +97,8 @@ def auto_mark_attended(now) -> int:
 def expire_waitlist_offers(now) -> int:
     """Offers not accepted within 30 minutes pass to the next member in line."""
     return expire_offers(now)
+
+
+def extend_series(now) -> int:
+    """Keep every recurring series generated 8 weeks ahead (studio-local dates)."""
+    return series.extend_all(now)

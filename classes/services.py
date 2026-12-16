@@ -56,11 +56,12 @@ def to_dict(cls: StudioClass) -> dict:
         "bookedCount": booked,
         "spotsLeft": spots_left(cls),
         "status": cls.status,
+        "seriesId": cls.series_id,
     }
 
 
-def _validate(data, partial: bool) -> dict:
-    f = Fields(data)
+def collect_fields(f: Fields, partial: bool, keys=None) -> None:
+    """Validate the class fields in `keys` (default: all) into `f` without raising; series.py reuses this."""
     specs = [
         ("title", lambda: f.text("title", "title")),
         ("description", lambda: f.text("description", "description", max_len=5000, required=False, blank=True)),
@@ -71,16 +72,21 @@ def _validate(data, partial: bool) -> dict:
         ("creditCost", lambda: f.integer("creditCost", "credit_cost", lo=1)),
     ]
     for key, run in specs:
-        if not partial or f.has(key):
+        if (keys is None or key in keys) and (not partial or f.has(key)):
             run()
     iid = f.out.get("instructor_id")
     if iid is not None and not User.objects.filter(pk=iid, role=User.Role.INSTRUCTOR, is_active=True).exists():
         f.error("instructorId", "Không phải giảng viên hợp lệ.")
+
+
+def validate(data, partial: bool) -> dict:
+    f = Fields(data)
+    collect_fields(f, partial)
     return f.check()
 
 
 def create_class(data) -> StudioClass:
-    cls = StudioClass.objects.create(**_validate(data, partial=False))
+    cls = StudioClass.objects.create(**validate(data, partial=False))
     return get_class(cls.pk)
 
 
@@ -92,25 +98,46 @@ def _lock(pk) -> StudioClass:
     return cls
 
 
+def lock_many(pks) -> list[StudioClass]:
+    """Lock several class rows in id order (so two multi-class edits can't deadlock); returns them in id order."""
+    return list(StudioClass.objects.select_for_update().filter(pk__in=list(pks)).order_by("pk"))
+
+
 def _active_bookings(cls) -> int:
     return cls.bookings.filter(status__in=HELD).count()
 
 
+def apply_changes(cls: StudioClass, values: dict) -> list:
+    """The one write path for changing an existing class; returns notices to send after commit.
+
+    Call it inside a transaction with the class row already locked (`_lock`/`lock_many`) and `values` already
+    validated (model attribute names). It checks capacity against active bookings, saves, and promotes the
+    waitlist into new spots. Both `update_class` (scope=one) and `series.update_future` (scope=future) call it
+    for every class they change, so hooks that must run on any class change (e.g. emails to booked members)
+    belong here.
+    """
+    booked = _active_bookings(cls)
+    if values.get("capacity", cls.capacity) < booked:
+        raise validation_error({"capacity": f"Đã có {booked} người đặt."})
+    old_capacity = cls.capacity
+    StudioClass.objects.filter(pk=cls.pk).update(**values)
+    for attr, value in values.items():
+        setattr(cls, attr, value)
+    if values.get("capacity", old_capacity) > old_capacity:  # new spots go to the waitlist first
+        from bookings import waitlist
+
+        return waitlist.promote_now(cls.pk)  # re-reads the (still locked) row with the new capacity
+    return []
+
+
 def update_class(pk, data) -> StudioClass:
-    values = _validate(data, partial=True)
+    """Change one class (PATCH without scope, or scope=one)."""
+    values = validate(data, partial=True)
     with transaction.atomic():
         cls = _lock(pk)
         if cls.status == StudioClass.Status.CANCELLED:
             raise ApiError(409, "CLASS_CANCELLED", "Lớp học đã bị hủy.")
-        booked = _active_bookings(cls)
-        if values.get("capacity", cls.capacity) < booked:
-            raise validation_error({"capacity": f"Đã có {booked} người đặt."})
-        StudioClass.objects.filter(pk=pk).update(**values)
-        notices = []
-        if values.get("capacity", cls.capacity) > cls.capacity:  # new spots go to the waitlist first
-            from bookings import waitlist
-
-            notices = waitlist.promote_now(pk)  # re-reads the (still locked) row with the new capacity
+        notices = apply_changes(cls, values)
     for send_email in notices:  # after commit
         send_email()
     return get_class(pk)

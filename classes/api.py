@@ -6,11 +6,11 @@ from rest_framework.views import APIView
 from bookings import attendance, waitlist
 from bookings import services as booking_services
 from bookings.attendance import roster
-from classes import services
+from classes import series, services
 from classes.models import StudioClass
 from core import clock
 from core.auth import IsAdmin, IsInstructor, IsInstructorOrAdmin
-from core.errors import ApiError
+from core.errors import ApiError, validation_error
 from core.validation import parse_day
 
 
@@ -49,11 +49,33 @@ class AdminClassView(APIView):
         return Response(services.to_dict(services.get_class(pk)))
 
     def patch(self, request, pk):
+        scope = request.query_params.get("scope", "one")
+        if scope == "future":
+            return Response(services.to_dict(series.update_future(pk, request.data)))
+        if scope != "one":
+            services.get_class(pk)  # 404 before 422
+            raise validation_error({"scope": "Phải là 'one' hoặc 'future'."})
         return Response(services.to_dict(services.update_class(pk, request.data)))
 
     def delete(self, request, pk):
         services.delete_class(pk)
         return Response(status=204)
+
+
+class AdminSeriesListView(APIView):
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        created, _ = series.create_series(request.data)
+        return Response(series.to_dict(created, series.occurrences(created)), status=201)
+
+
+class AdminSeriesView(APIView):
+    permission_classes = [IsAdmin]
+
+    def get(self, request, pk):
+        found = series.get_series(pk)
+        return Response(series.to_dict(found, series.occurrences(found)))
 
 
 class AdminClassCancelView(APIView):
