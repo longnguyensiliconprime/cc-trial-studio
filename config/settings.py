@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "billing",
     "bookings",
     "jobs",
+    "calendars",
     "web",
 ]
 

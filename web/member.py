@@ -12,6 +12,7 @@ from billing.models import CreditPack
 from bookings import class_changes, suspensions, waitlist
 from bookings import services as bookings
 from bookings.models import HELD, Booking
+from calendars import services as calendars
 from classes import services as classes
 from core import clock
 from core.errors import ApiError
@@ -142,6 +143,7 @@ def me_page(request):
                   .order_by("price_vnd", "id")],
         "ledger": [{"l": entry, "reason": REASONS.get(entry.reason, entry.reason)}
                    for entry in request.user.ledger.all()[:20]],
+        "calendar": calendars.to_dict(calendars.token_for(request.user)),
     }
     return render(request, "web/me.html", ctx)
 

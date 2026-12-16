@@ -52,6 +52,7 @@ bookings/  bookings with row locks (class, then member) so capacity and balance 
 jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist offer-expiry and closing, and auto-attend and series-extend jobs; run_due_jobs() is shared by the
            `run_worker` loop (compose service `worker`, every 30 s) and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
+calendars/ private per-member .ics feed (/cal/<token>.ics, rotatable token) and the booking confirmation's .ics attachment
 ```
 
 Services: `app` (gunicorn, runs migrations on start), `worker` (same image, `manage.py run_worker`),

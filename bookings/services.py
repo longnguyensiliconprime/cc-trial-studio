@@ -8,6 +8,7 @@ from accounts.models import User
 from billing.services import adjust_balance
 from bookings import class_changes, suspensions, waitlist
 from bookings.models import HELD, Booking
+from calendars.services import booking_attachment
 from classes import services as class_services
 from classes.models import StudioClass
 from core import clock, emails
@@ -88,14 +89,22 @@ def check_bookable(cls, now) -> None:
         raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
 
 
-def confirmation_email(user, cls):
-    """The booking confirmation, as a callable to run after the transaction commits."""
-    return lambda: emails.send_quietly(
-        user.email,
-        "Xác nhận đặt lớp",
-        f"Xin chào {user.full_name},\n\nBạn đã đặt lớp \"{cls.title}\" vào {clock.format_vi(cls.starts_at)} "
-        f"với {cls.instructor.full_name}.\nĐã trừ {cls.credit_cost} buổi.\n\nStudio",
-    )
+def confirmation_email(booking):
+    """The booking confirmation with the class as an .ics attachment, as a callable to run after the
+    transaction commits."""
+
+    def send():
+        user, cls = booking.user, booking.studio_class
+        emails.send_quietly(
+            user.email,
+            "Xác nhận đặt lớp",
+            f"Xin chào {user.full_name},\n\nBạn đã đặt lớp \"{cls.title}\" vào {clock.format_vi(cls.starts_at)} "
+            f"với {cls.instructor.full_name}.\nĐã trừ {cls.credit_cost} buổi.\n"
+            f"Tệp lịch (.ics) đính kèm để thêm buổi học vào lịch của bạn.\n\nStudio",
+            attachments=[booking_attachment(booking)],
+        )
+
+    return send
 
 
 def book(user, class_id) -> Booking:
@@ -112,7 +121,7 @@ def book(user, class_id) -> Booking:
         adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
         waitlist.mark_booked(user, cls)
     booking = Booking.objects.select_related("studio_class__instructor", "user").get(pk=booking.pk)
-    confirmation_email(user, cls)()
+    confirmation_email(booking)()
     return booking
 
 
