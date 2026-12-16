@@ -134,6 +134,8 @@ def me_page(request):
         if r["cancellable"] and confirming == str(b.id):
             r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now, b)
             r["schedule_changed"] = class_changes.free_cancel_open(b, now)
+            # Same rule as bookings.cancel_booking: under 24 h notice is late unless the schedule-change window is open.
+            r["late"] = b.studio_class.starts_at - now < bookings.FULL_REFUND_NOTICE and not r["schedule_changed"]
         rows.append(r)
     suspension = suspensions.active(request.user.id, now)
     m = Membership.objects.filter(user=request.user).select_related("plan").order_by("-id").first()
@@ -164,7 +166,14 @@ def me_page(request):
 @role_required("member", back="/me")
 def cancel_booking_action(request, pk):
     return act(request, lambda: bookings.cancel_booking(request.user, pk),
-               lambda b: f"Đã hủy đặt lớp, hoàn {b.refunded_credits}/{b.credits_paid} buổi.", "/me")
+               lambda b: _cancelled_message(b), "/me")
+
+
+def _cancelled_message(b) -> str:
+    if b.membership_id:
+        late = " (hủy muộn, dưới 24 giờ)" if b.status == "late_cancelled" else ""
+        return f"Đã hủy đặt lớp{late}. Lượt đặt bằng gói thành viên không được hoàn buổi."
+    return f"Đã hủy đặt lớp, hoàn {b.refunded_credits}/{b.credits_paid} buổi."
 
 
 @require_POST

@@ -34,7 +34,8 @@ Issue #18. Extends [v1](v1.md), [F1](f1-waitlist.md) and [F2](f2-policy.md). End
   existing checks (cancelled → started → already booked → suspended → full). Waitlist promotion and accepting
   an offer go through the membership the same way.
 - **Cancelling** a membership booking refunds nothing; `cancelled` with at least 24 h notice, otherwise
-  `late_cancelled`; no-shows count as before. A studio cancellation refunds nothing either (and writes no ledger row).
+  `late_cancelled`; no-shows count as before. The `/me` cancel preview says so (`cancel-refund-preview` has
+  `data-late="1"` when the cancellation would be late). A studio cancellation refunds nothing either (and writes no ledger row).
 - **Renewal:** from `periodEnd − 3 days` the worker starts a renewal attempt (`pending`); FakePay answers it with
   `renewal.succeeded` / `renewal.failed` `{eventId, type, renewalId, membershipId, amountVnd}`, chosen by a human
   on `/fakepay/renewals` (buttons `fakepay-renewal-success` / `fakepay-renewal-fail` on each `renewal-row`) or by
@@ -86,7 +87,8 @@ Issue #18. Extends [v1](v1.md), [F1](f1-waitlist.md) and [F2](f2-policy.md). End
 - **Retry daily** = the next attempt starts once a day has passed since the failure was reported.
 - **Turning auto-renew off** withdraws a pending attempt (`cancelled`; a late answer is ignored) and, in grace,
   stops further attempts; the membership still lasts until the grace ends. It can be turned back on while the
-  membership is active or in grace. An expired membership → 409 `MEMBERSHIP_EXPIRED`.
+  membership is active or in grace; withdrawn attempts are then ignored, so the next job tick (from
+  `periodEnd − 3 days`) starts a new one. An expired membership → 409 `MEMBERSHIP_EXPIRED`.
 - **Webhook outcomes** for renewals: `renewed`, `renewal_failed`, `unknown_renewal` (unknown id, or
   `membershipId` doesn't match), `amount_mismatch`, `ignored_<status>` (already answered/withdrawn),
   `ignored_expired`.

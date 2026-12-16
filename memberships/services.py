@@ -262,7 +262,9 @@ def _renewal_due(m: Membership, now) -> bool:
         return False
     if m.renewals.filter(status=Renewal.Status.PENDING).exists():
         return False
-    last = m.renewals.filter(period_end=m.period_end).order_by("-created_at").first()
+    # Withdrawn attempts (auto-renew turned off, then on again) don't count: the next tick starts a fresh one.
+    last = (m.renewals.filter(period_end=m.period_end).exclude(status=Renewal.Status.CANCELLED)
+            .order_by("-created_at").first())
     return last is None or (last.status == Renewal.Status.FAILED and now >= last.resolved_at + RETRY_AFTER)
 
 

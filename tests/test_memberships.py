@@ -434,3 +434,42 @@ def test_web_admin_creates_plan(client, admin):
     client.force_login(admin)
     out = client.post("/admin/plans", {"name": "Gói tháng", "price": "900000", "maxPerDay": "2"}, follow=True)
     assert b'data-testid="toast-success"' in out.content and b'data-testid="admin-plan-row"' in out.content
+
+
+def test_auto_renew_off_then_on_resumes_renewals(subscribed, api, member_api, make_class, provider):
+    """Review R1-1: a withdrawn attempt must not block the attempts after auto-renew is turned back on."""
+    end = subscribed.period_end
+    after = make_class(starts_at=end + timedelta(days=5))
+    assert member_api.post(f"/api/classes/{after.id}/bookings").status_code == 201
+    at(end - timedelta(days=3))
+    run_jobs(api)
+    member_api.patch("/api/me/membership", {"autoRenew": False}, format="json")
+    assert member_api.patch("/api/me/membership", {"autoRenew": True}, format="json").json()["autoRenew"] is True
+    at(end - timedelta(days=2))
+    run_jobs(api)
+    assert list(Renewal.objects.order_by("created_at").values_list("status", flat=True)) == ["cancelled", "pending"]
+    assert member_api.get("/api/me/membership").json()["lastRenewal"]["status"] == "pending"
+    assert hook(api, subscribed.id, "succeeded").json()["renewalStatus"] == "succeeded"
+    at(end + timedelta(days=4))
+    run_jobs(api)
+    assert member_api.get("/api/me/membership").json()["status"] == "active"
+    assert Booking.objects.get(studio_class=after).status == "booked"
+
+
+@pytest.mark.parametrize("notice, late, status", [(timedelta(hours=5), "1", "late_cancelled"),
+                                                  (timedelta(days=2), "0", "cancelled")])
+def test_web_cancel_preview_for_membership_booking(subscribed, client, member, member_api, make_class,
+                                                   notice, late, status):
+    """Review R1-2: the preview and the toast say whether the cancellation is late; nothing is refunded."""
+    c = make_class(starts_at=T0 + notice)
+    bid = member_api.post(f"/api/classes/{c.id}/bookings").json()["id"]
+    client.force_login(member)
+    page = client.get(f"/me?cancel={bid}").content.decode()
+    assert f'data-testid="cancel-refund-preview" data-refund="0" data-late="{late}"' in page
+    assert ("hủy muộn, dưới 24 giờ" in page) == (late == "1")
+    assert ("hủy trước 24 giờ" in page) == (late == "0")
+    assert "hoàn 0/0" not in page
+    out = client.post(f"/bookings/{bid}/cancel", follow=True).content.decode()
+    assert "không được hoàn buổi" in out and "hoàn 0/0" not in out
+    assert ("hủy muộn" in out) == (late == "1")
+    assert Booking.objects.get(pk=bid).status == status
