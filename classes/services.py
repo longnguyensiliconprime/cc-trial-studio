@@ -4,7 +4,9 @@ from django.db import transaction
 from django.db.models import Count, Q
 
 from accounts.models import User
+from bookings import class_changes
 from bookings.models import HELD
+from classes import conflicts
 from classes.models import StudioClass
 from core import clock
 from core.errors import ApiError, validation_error
@@ -86,7 +88,11 @@ def validate(data, partial: bool) -> dict:
 
 
 def create_class(data) -> StudioClass:
-    cls = StudioClass.objects.create(**validate(data, partial=False))
+    values = validate(data, partial=False)
+    with transaction.atomic():
+        conflicts.check_instructor_free(values["instructor_id"], values["starts_at"], values["starts_at"]
+                                        + timedelta(minutes=values["duration_minutes"]))
+        cls = StudioClass.objects.create(**values)
     return get_class(cls.pk)
 
 
@@ -107,27 +113,31 @@ def _active_bookings(cls) -> int:
     return cls.bookings.filter(status__in=HELD).count()
 
 
-def apply_changes(cls: StudioClass, values: dict) -> list:
+def apply_changes(cls: StudioClass, values: dict, conflicts_checked: bool = False) -> list:
     """The one write path for changing an existing class; returns notices to send after commit.
 
     Call it inside a transaction with the class row already locked (`_lock`/`lock_many`) and `values` already
     validated (model attribute names). It checks capacity against active bookings, saves, and promotes the
     waitlist into new spots. Both `update_class` (scope=one) and `series.update_future` (scope=future) call it
     for every class they change, so hooks that must run on any class change (e.g. emails to booked members)
-    belong here.
+    belong here. `conflicts_checked`: the caller already ran conflicts.check_edits for its whole batch.
     """
     booked = _active_bookings(cls)
     if values.get("capacity", cls.capacity) < booked:
         raise validation_error({"capacity": f"Đã có {booked} người đặt."})
+    if not conflicts_checked:
+        conflicts.check_edit(cls, values)  # F3-B: 409 INSTRUCTOR_CONFLICT; locks the instructor row
+    before = class_changes.snapshot(cls)
     old_capacity = cls.capacity
     StudioClass.objects.filter(pk=cls.pk).update(**values)
     for attr, value in values.items():
         setattr(cls, attr, value)
+    notices = class_changes.on_change(before, cls.pk, clock.now())  # F3-B; locks members before promotion does
     if values.get("capacity", old_capacity) > old_capacity:  # new spots go to the waitlist first
         from bookings import waitlist
 
-        return waitlist.promote_now(cls.pk)  # re-reads the (still locked) row with the new capacity
-    return []
+        notices += waitlist.promote_now(cls.pk)  # re-reads the (still locked) row with the new capacity
+    return notices
 
 
 def update_class(pk, data) -> StudioClass:

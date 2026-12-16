@@ -6,7 +6,7 @@ from django.db import transaction
 
 from accounts.models import User
 from billing.services import adjust_balance
-from bookings import suspensions, waitlist
+from bookings import class_changes, suspensions, waitlist
 from bookings.models import HELD, Booking
 from classes import services as class_services
 from classes.models import StudioClass
@@ -19,8 +19,15 @@ FULL_REFUND_NOTICE = timedelta(hours=24)
 HALF_REFUND_NOTICE = timedelta(hours=2)
 
 
-def refund_for(cls, credits_paid: int, now) -> int:
-    """Credits a member gets back for cancelling now."""
+# refundReason of a member cancellation: the tiers above, or the full refund after a schedule change (F3-B).
+NOTICE = "NOTICE"
+SCHEDULE_CHANGED = "SCHEDULE_CHANGED"
+
+
+def refund_for(cls, credits_paid: int, now, booking: Booking | None = None) -> int:
+    """Credits a member gets back for cancelling now. Pass `booking` to apply its schedule-change window."""
+    if booking is not None and class_changes.free_cancel_open(booking, now):
+        return credits_paid
     notice = cls.starts_at - now
     if notice >= FULL_REFUND_NOTICE:
         return credits_paid
@@ -33,12 +40,25 @@ def _not_found():
     return ApiError(404, "NOT_FOUND", "Không tìm thấy.")
 
 
+def refund_reason(b: Booking) -> str | None:
+    """Why the booking was refunded what it was: NOTICE / SCHEDULE_CHANGED for member cancellations (rows from
+    before F3-B have no stored reason and were all NOTICE), CLASS_CANCELLED when the studio cancelled the class,
+    null while the booking is still active."""
+    if b.status == Booking.Status.CLASS_CANCELLED:
+        return "CLASS_CANCELLED"
+    if b.status in (Booking.Status.CANCELLED, Booking.Status.LATE_CANCELLED):
+        return b.refund_reason or NOTICE
+    return None
+
+
 def to_dict(b: Booking) -> dict:
     return {
         "id": b.id,
         "status": b.status,
         "creditsPaid": b.credits_paid,
         "refundedCredits": b.refunded_credits,
+        "refundReason": refund_reason(b),
+        "freeCancelUntil": clock.iso(class_changes.free_cancel_until(b)),
         "createdAt": clock.iso(b.created_at),
         "cancelledAt": clock.iso(b.cancelled_at),
         "class": class_services.to_dict(b.studio_class),
@@ -109,17 +129,22 @@ def cancel_booking(user, booking_id) -> Booking:
         if cls.starts_at <= now:
             raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
         waitlist.lock_members(cls, also=[user.id])
-        refund = refund_for(cls, booking.credits_paid, now)
-        late = cls.starts_at - now < FULL_REFUND_NOTICE
+        booking.studio_class = cls
+        changed = class_changes.free_cancel_open(booking, now)
+        refund = refund_for(cls, booking.credits_paid, now, booking)
+        late = cls.starts_at - now < FULL_REFUND_NOTICE and not changed
         booking.status = Booking.Status.LATE_CANCELLED if late else Booking.Status.CANCELLED
         booking.cancelled_at = now
         booking.refunded_credits = refund
-        booking.save(update_fields=["status", "cancelled_at", "refunded_credits"])
+        booking.refund_reason = SCHEDULE_CHANGED if changed else NOTICE
+        booking.save(update_fields=["status", "cancelled_at", "refunded_credits", "refund_reason"])
         if booking.refunded_credits:
             adjust_balance(user.id, booking.refunded_credits, "booking_cancelled", f"booking:{booking.id}")
         notices = waitlist.promote(cls)
     refund_line = f"Đã hoàn {refund}/{booking.credits_paid} buổi vào tài khoản."
-    if late:
+    if changed:
+        refund_line += " (Lớp đã đổi giờ hơn 60 phút: hoàn 100% trong 48 giờ sau thay đổi.)"
+    elif late:
         refund_line += " (Hủy dưới 24 giờ trước giờ học: hoàn 50%; dưới 2 giờ: không hoàn.)"
     emails.send_quietly(
         user.email,

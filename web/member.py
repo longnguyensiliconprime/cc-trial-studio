@@ -9,8 +9,8 @@ from django.views.decorators.http import require_POST
 
 from billing import services as billing
 from billing.models import CreditPack
+from bookings import class_changes, suspensions, waitlist
 from bookings import services as bookings
-from bookings import suspensions, waitlist
 from bookings.models import HELD, Booking
 from classes import services as classes
 from core import clock
@@ -126,7 +126,8 @@ def me_page(request):
         r = {"b": b, "time": clock.format_vi(b.studio_class.starts_at), "status": STATUS_LABELS.get(b.status, b.status),
              "cancellable": b.status == "booked" and b.studio_class.starts_at > now}
         if r["cancellable"] and confirming == str(b.id):
-            r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now)
+            r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now, b)
+            r["schedule_changed"] = class_changes.free_cancel_open(b, now)
         rows.append(r)
     suspension = suspensions.active(request.user.id, now)
     ctx = {

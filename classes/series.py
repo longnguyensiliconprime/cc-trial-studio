@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import F, Q
 
 from bookings.models import HELD
-from classes import services
+from classes import conflicts, services
 from classes.models import Series, StudioClass
 from core import clock
 from core.errors import ApiError
@@ -81,39 +81,54 @@ def local_start(day: date, at: time) -> datetime:
 
 
 def create_occurrence(series: Series, slot_date: date) -> StudioClass:
-    """The one factory for series occurrences (POST /api/admin/series and the extend job)."""
+    """The one factory for series occurrences (POST /api/admin/series and the extend job). Raises 409
+    INSTRUCTOR_CONFLICT (F3-B, creating nothing) when the instructor already has a class at that time."""
+    starts_at = local_start(slot_date, series.local_time)
+    conflicts.check_instructor_free(series.instructor_id, starts_at,
+                                    starts_at + timedelta(minutes=series.duration_minutes))
     return StudioClass.objects.create(
-        series=series, slot_date=slot_date, starts_at=local_start(slot_date, series.local_time),
+        series=series, slot_date=slot_date, starts_at=starts_at,
         title=series.title, description=series.description, instructor_id=series.instructor_id,
         duration_minutes=series.duration_minutes, capacity=series.capacity, credit_cost=series.credit_cost,
     )
 
 
-def _generate(series: Series, today: date) -> list[StudioClass]:
+def _generate(series: Series, today: date) -> tuple[list[StudioClass], list[tuple[date, list[dict]]]]:
     """Create the missing occurrences up to today + 8 weeks. Caller holds the series row lock (or just created
-    it). Days already in the past are skipped, never back-filled, and don't count towards `count`."""
+    it). Days already in the past are skipped, never back-filled, and don't count towards `count`.
+
+    Returns (created, skipped): a slot whose instructor is busy then is not created (F3-B) and is returned in
+    `skipped` as (slot_date, clashing class summaries). It still counts towards `count` and is never retried,
+    like a deleted occurrence."""
     last = today + HORIZON
     if series.end_date is not None:
         last = min(last, series.end_date)
     day = max(series.generated_until + timedelta(days=1), today)
-    created = []
+    created, skipped = [], []
     while day <= last and (series.count is None or series.generated_count < series.count):
         if day.isoweekday() in series.weekdays:
-            created.append(create_occurrence(series, day))
+            try:
+                created.append(create_occurrence(series, day))
+            except ApiError as e:
+                if e.code != conflicts.CODE:
+                    raise
+                skipped.append((day, e.extra["classes"]))
             series.generated_count += 1
         series.generated_until = day
         day += timedelta(days=1)
     if day > last:  # also when the loop never ran (e.g. endDate passed while the worker was down)
         series.generated_until = max(series.generated_until, last)
     series.save(update_fields=["generated_until", "generated_count"])
-    return created
+    return created, skipped
 
 
 def create_series(data) -> tuple[Series, list[StudioClass]]:
     values = _validate_new(data)
     with transaction.atomic():
         series = Series.objects.create(generated_until=values["start_date"] - timedelta(days=1), **values)
-        created = _generate(series, clock.today())
+        created, skipped = _generate(series, clock.today())
+        if skipped:  # F3-B: reject the whole series (the transaction rolls back), listing every clash
+            raise conflicts.conflict_error([c for _, found in skipped for c in found])
     return series, created
 
 
@@ -136,7 +151,11 @@ def extend_all(now) -> int:
             with transaction.atomic():
                 series = Series.objects.select_for_update().filter(_needs_more(today), pk=pk).first()
                 if series is not None:
-                    created += len(_generate(series, today))
+                    made, skipped = _generate(series, today)
+                    created += len(made)
+                    for day, found in skipped:  # F3-B: never create an overlap; skip that occurrence
+                        log.warning("series %s: skipped %s, instructor %s already teaches %s", pk, day,
+                                    series.instructor_id, [c["id"] for c in found])
         except Exception:  # noqa: BLE001 - one broken series must not stop the others
             log.exception("extending series %s failed", pk)
     return created
@@ -151,8 +170,9 @@ def _brief(cls: StudioClass) -> dict:
 def update_future(pk, data) -> StudioClass:
     """PATCH /api/admin/classes/{id}?scope=future: change this occurrence and every later one of its series.
 
-    Check order: 404 → 422 → CLASS_CANCELLED → SERIES_EDIT_CONFLICT; all or nothing. A new `startsAt` must keep
-    the class's studio-local date: its wall-clock time is applied to each class on that class's own date.
+    Check order: 404 → 422 → CLASS_CANCELLED → SERIES_EDIT_CONFLICT → INSTRUCTOR_CONFLICT; all or nothing.
+    A new `startsAt` must keep the class's studio-local date: its wall-clock time is applied to each class on
+    that class's own date.
     """
     target = services.get_class(pk)
     values = services.validate(data, partial=True)
@@ -189,10 +209,11 @@ def update_future(pk, data) -> StudioClass:
             raise ApiError(409, "SERIES_EDIT_CONFLICT",
                            "Một số buổi đã có người đặt nên không thể đổi giờ, sức chứa hay số credit.",
                            extra={"classes": [_brief(c) for c in sorted(blocked, key=lambda c: (c.starts_at, c.pk))]})
+        conflicts.check_edits(plans)  # F3-B: 409 INSTRUCTOR_CONFLICT listing every clash, siblings moving too
 
         notices = []
         for cls, changes in plans:
-            notices += services.apply_changes(cls, changes)
+            notices += services.apply_changes(cls, changes, conflicts_checked=True)
         template = {k: v for k, v in values.items() if k != "starts_at"}
         if new_time is not None:
             template["local_time"] = new_time
