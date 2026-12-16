@@ -33,6 +33,29 @@ Response `200`:
 {"received": true, "outcome": "paid"}
 ```
 
+### GET /api/me/credits
+
+Who: member (admin, instructor → 403; anonymous → 401).
+Returns the balance, the unexpired credit lots with credits left (earliest expiry first) and the newest 200
+ledger rows, newest first. Since R2 ([spec](spec/r2-credit-expiry.md)) the balance excludes expired lots, `lots`
+is new, and an expired lot shows in the ledger as `{delta: -n, reason: "expired", ref: "lot:<id>"}` dated at its
+expiry. `expiresAt` is exclusive: midnight in `STUDIO_TIMEZONE` after the last day the lot can be used.
+Ledger reasons: `purchase`, `booking`, `booking_cancelled`, `class_cancelled`, `expired`.
+Errors: none beyond 401/403.
+
+Request:
+
+```http
+GET /api/me/credits HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response `200`:
+
+```json
+{"balance": 9, "lots": [{"remaining": 9, "expiresAt": "2026-03-12T00:00:00+07:00"}], "ledger": [{"at": "2026-01-10T09:30:00+07:00", "delta": -1, "reason": "booking", "ref": "booking:1"}, {"at": "2026-01-10T00:30:00+07:00", "delta": 10, "reason": "purchase", "ref": "checkout:17352d8d-6b0c-4348-92a9-f09a66c91c31"}]}
+```
+
 ## Bookings
 
 ### POST /api/classes/{id}/bookings

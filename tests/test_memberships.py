@@ -105,7 +105,7 @@ def test_subscribe_through_fakepay_webhook(now, api, member, member_api, plan, o
     assert m["periodStart"] == "2026-01-31T09:00:00+07:00" and m["periodEnd"] == "2026-02-28T09:00:00+07:00"
     assert m["plan"] == {"id": plan["id"], "name": "Không giới hạn"} and m["lastRenewal"] is None
     assert [x.subject for x in outbox] == ["Biên nhận thanh toán"]
-    assert member_api.get("/api/me/credits").json() == {"balance": 0, "ledger": []}
+    assert member_api.get("/api/me/credits").json() == {"balance": 0, "lots": [], "ledger": []}
     # The same eventId again does nothing, whatever its type (idempotency is by eventId across all types).
     again = event(api, eventId="evt_sub", type="renewal.failed", renewalId=cid, membershipId=1, amountVnd=1)
     assert again.json()["outcome"] == "duplicate"

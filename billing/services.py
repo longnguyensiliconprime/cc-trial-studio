@@ -9,7 +9,8 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from accounts.models import User
-from billing.models import Checkout, CreditLedger, CreditPack, PaymentEvent
+from billing import lots
+from billing.models import Checkout, CreditLedger, CreditLot, CreditPack, PaymentEvent
 from core import clock, emails
 from core.errors import ApiError
 from core.validation import BIGINT_MAX, Fields
@@ -32,22 +33,44 @@ def vnd(amount: int) -> str:
 # --- credits -------------------------------------------------------------------------------------------------
 
 
-def adjust_balance(user_id, delta: int, reason: str, ref: str) -> User:
-    """Change a balance and write the ledger row. Must run inside transaction.atomic(); locks the user row."""
+def adjust_balance(user_id, delta: int, reason: str, ref: str, *, refund: bool = False) -> User:
+    """Change a balance and write the ledger row. Must run inside transaction.atomic(); locks the user row, then
+    their credit lots. Expired lots are written off first. A spend takes from the lots expiring first; a grant
+    is a new 60-day lot, or with refund=True goes back to the lots that `ref` was paid from (billing.lots)."""
     user = User.objects.select_for_update().get(pk=user_id)
+    now = clock.now()
+    lots.expire_due(user, now)
     if user.credit_balance + delta < 0:
         raise ApiError(402, "INSUFFICIENT_CREDITS", "Không đủ buổi tập trong tài khoản.")
     user.credit_balance += delta
     user.save(update_fields=["credit_balance"])
-    CreditLedger.objects.create(user=user, at=clock.now(), delta=delta, reason=reason, ref=ref)
+    entry = CreditLedger.objects.create(user=user, at=now, delta=delta, reason=reason, ref=ref)
+    if delta < 0:
+        lots.spend(user, -delta, entry, now)
+    elif delta > 0 and refund:
+        lots.refund(user, delta, entry, ref, now)
+    elif delta > 0:
+        source = CreditLot.Source.PURCHASE if reason == "purchase" else CreditLot.Source.OTHER
+        lots.grant(user, delta, entry, now, source)
     return user
 
 
+def available(user_id, now) -> int:
+    """The balance a decision may rely on. Locks the user row (inside a transaction) and writes off expired lots."""
+    user = User.objects.select_for_update().get(pk=user_id)
+    lots.expire_due(user, now)
+    return user.credit_balance
+
+
 def credits_for(user) -> dict:
-    user.refresh_from_db(fields=["credit_balance"])
+    now = clock.now()
+    with transaction.atomic():
+        balance = available(user.id, now)
+    user.credit_balance = balance
     rows = user.ledger.all()[:200]
     return {
-        "balance": user.credit_balance,
+        "balance": balance,
+        "lots": lots.lots_for(user.id, now),
         "ledger": [{"at": clock.iso(r.at), "delta": r.delta, "reason": r.reason, "ref": r.ref} for r in rows],
     }
 

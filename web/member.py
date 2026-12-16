@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
+from billing import lots
 from billing import services as billing
 from billing.models import CreditPack
 from bookings import class_changes, suspensions, waitlist
@@ -113,7 +114,7 @@ def leave_waitlist_action(request, pk):
 
 
 REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled": "Hủy đặt (hoàn)",
-           "class_cancelled": "Lớp bị hủy (hoàn)"}
+           "class_cancelled": "Lớp bị hủy (hoàn)", "expired": "Hết hạn"}
 
 
 MEMBERSHIP_LABELS = {"active": "Đang hoạt động", "grace": "Đang gia hạn (3 ngày)", "expired": "Đã hết hạn"}
@@ -147,7 +148,9 @@ def me_page(request):
         "plans": [] if live else [{"p": p, "price": billing.vnd(p.price_vnd)}
                                   for p in Plan.objects.filter(active=True).order_by("price_vnd", "id")],
         "suspended_until": clock.format_vi(suspension.until) if suspension else None,
-        "credits": billing.credits_for(request.user),
+        "credits": billing.credits_for(request.user),  # writes off expired lots first
+        "credit_lots": [{"remaining": lot.remaining, "last_day": lots.last_day(lot)}
+                        for lot in lots.unexpired(request.user.id, now).order_by("expires_at", "id")],
         "bookings": rows,
         "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at),
                       "offer_until": clock.format_vi(e.offer_expires_at) if e.status == "offered" else None,

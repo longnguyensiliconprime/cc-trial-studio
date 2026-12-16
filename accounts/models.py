@@ -29,7 +29,8 @@ class User(AbstractBaseUser):
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.MEMBER)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    # Cached sum of billing.CreditLedger; only changed under SELECT ... FOR UPDATE (billing.services).
+    # Cached sum of billing.CreditLedger and of the credit lots' remaining (R2); only changed under
+    # SELECT ... FOR UPDATE (billing.services / billing.lots).
     credit_balance = models.IntegerField(default=0)
 
     objects = UserManager()

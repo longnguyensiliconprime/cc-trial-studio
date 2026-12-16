@@ -182,3 +182,7 @@ F3's choices are kept in each feature's spec:
 ## F4
 Membership choices are in [spec/f4-membership.md → Decisions](spec/f4-membership.md#decisions). New endpoints
 are documented in [api.md](api.md).
+
+## R2
+Credit expiry choices are in [spec/r2-credit-expiry.md → Decisions](spec/r2-credit-expiry.md#decisions); the
+changed `GET /api/me/credits` is documented in [api.md](api.md).
