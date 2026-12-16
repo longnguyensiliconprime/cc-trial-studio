@@ -38,7 +38,8 @@ Issue #18. Extends [v1](v1.md), [F1](f1-waitlist.md) and [F2](f2-policy.md). End
   `data-late="1"` when the cancellation would be late). A studio cancellation refunds nothing either (and writes no ledger row).
 - **Renewal:** from `periodEnd − 3 days` the worker starts a renewal attempt (`pending`); FakePay answers it with
   `renewal.succeeded` / `renewal.failed` `{eventId, type, renewalId, membershipId, amountVnd}`, chosen by a human
-  on `/fakepay/renewals` (buttons `fakepay-renewal-success` / `fakepay-renewal-fail` on each `renewal-row`) or by
+  on `/fakepay/renewals` (buttons `fakepay-renewal-success` / `fakepay-renewal-fail` on each `renewal-row`; login
+  required: a member sees only their own renewals, the admin all of them) or by
   `POST /__test/fakepay/renewal {membershipId, outcome: "succeeded"|"failed"}`.
   - Success: one more month (`periodStart` = old `periodEnd`), status back to `active`, receipt email.
   - Failure: "Gia hạn thất bại"; the next attempt starts a day after the failure, until the grace ends.
@@ -102,3 +103,9 @@ Issue #18. Extends [v1](v1.md), [F1](f1-waitlist.md) and [F2](f2-policy.md). End
 - **Pagination:** the new list endpoints follow the API-change rules; the cursor is a signed, opaque keyset
   (`core/pagination.py`) bound to the endpoint and its filters. No plan PATCH/admin list yet; the `/admin`
   page lists all plans.
+- **`/fakepay/renewals` needs a login** (unlike `/fakepay/{checkoutId}`, whose unguessable id is the credential,
+  this page lists renewals, so listing them must not be public). Members see and answer only their own pending
+  renewals, like a payer approving the charge; the admin sees all of them to play the provider for anyone.
+  Anonymous visitors are sent to `/login`; instructors get 404, as does pressing a button for someone else's
+  renewal. Rows show the membership id, plan, amount and renewal id, never the member's email or name. Automated
+  checks can use `POST /__test/fakepay/renewal` instead.

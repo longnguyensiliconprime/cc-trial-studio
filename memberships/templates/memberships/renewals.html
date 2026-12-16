@@ -21,7 +21,7 @@ form{margin:0}button{padding:10px 14px;border:0;border-radius:8px;font:inherit;c
     data-testid="toast-{% if m.level_tag == 'error' %}error{% else %}success{% endif %}">{{ m }}</div>{% endfor %}
   {% for it in rows %}
   <div class="row" data-testid="renewal-row" data-membership-id="{{ it.r.membership_id }}">
-    <div>{{ it.r.membership.user.email }} · {{ it.r.membership.plan.name }}<div class="muted">{{ it.amount }} · {{ it.r.id }}</div></div>
+    <div>Gói thành viên #{{ it.r.membership_id }} · {{ it.r.membership.plan.name }}<div class="muted">{{ it.amount }} · {{ it.r.id }}</div></div>
     <div style="display:flex;gap:6px">
       <form method="post" action="/fakepay/renewals/{{ it.r.id }}/success">{% csrf_token %}
         <button class="ok" type="submit" data-testid="fakepay-renewal-success">Thành công</button></form>

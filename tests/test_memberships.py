@@ -279,11 +279,13 @@ def test_renewal_webhook_must_match_its_membership(subscribed, api, provider):
     assert event(api, eventId="x4", membershipId=subscribed.id, **body).json()["outcome"] == "ignored_succeeded"
 
 
-def test_fakepay_renewals_page_round_trip(subscribed, api, client, provider):
+def test_fakepay_renewals_page_round_trip(subscribed, api, client, member, provider):
     at(subscribed.period_end - timedelta(days=3))
     run_jobs(api)
+    client.force_login(member)
     page = client.get("/fakepay/renewals")
     assert page.content.count(b'data-testid="renewal-row"') == 1
+    assert member.email.encode() not in page.content
     r = Renewal.objects.get()
     out = client.post(f"/fakepay/renewals/{r.id}/fail", follow=True)
     assert b'data-testid="toast-error"' in out.content and b'data-testid="renewal-row"' not in out.content
@@ -473,3 +475,38 @@ def test_web_cancel_preview_for_membership_booking(subscribed, client, member, m
     assert "không được hoàn buổi" in out and "hoàn 0/0" not in out
     assert ("hủy muộn" in out) == (late == "1")
     assert Booking.objects.get(pk=bid).status == status
+
+
+def test_fakepay_renewals_page_is_not_public(subscribed, api, client, admin, member, make_user, plan, client_for,
+                                             provider):
+    """Review R2-1: no member data for anonymous visitors; members see and answer only their own renewals."""
+    other = make_user("member", email="other@example.com")
+    subscribe(api, client_for(other), plan, event_id="evt_other")
+    at(subscribed.period_end - timedelta(days=3))
+    run_jobs(api)
+    mine = Renewal.objects.get(membership=subscribed)
+    theirs = Renewal.objects.exclude(pk=mine.pk).get()
+
+    anon = client.get("/fakepay/renewals")
+    assert anon.status_code == 302 and anon.url.startswith("/login")
+    assert client.post(f"/fakepay/renewals/{mine.id}/success").status_code == 302
+    client.force_login(make_user("instructor"))
+    assert client.get("/fakepay/renewals").status_code == 404
+    assert client.post(f"/fakepay/renewals/{mine.id}/success").status_code == 404
+    mine.refresh_from_db()
+    assert mine.status == "pending"
+
+    client.force_login(member)
+    page = client.get("/fakepay/renewals").content
+    assert page.count(b'data-testid="renewal-row"') == 1 and str(mine.id).encode() in page
+    assert b"@example.com" not in page and str(theirs.id).encode() not in page
+    assert client.post(f"/fakepay/renewals/{theirs.id}/success").status_code == 404
+    theirs.refresh_from_db()
+    assert theirs.status == "pending"
+
+    client.force_login(admin)
+    page = client.get("/fakepay/renewals").content
+    assert page.count(b'data-testid="renewal-row"') == 2 and b"@example.com" not in page
+    client.post(f"/fakepay/renewals/{theirs.id}/success")
+    theirs.refresh_from_db()
+    assert theirs.status == "succeeded"
