@@ -172,3 +172,9 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   spec: `btn-save-pack`, `input-pack-*`, `admin-pack-row`, `btn-edit-class`, `btn-delete-class`,
   `input-instructor-*`, `btn-invite-instructor`, `instructor-class-row`.
 - Django's own admin site is not enabled.
+
+## F3
+F3's choices are kept in each feature's spec:
+- Recurring classes: [spec/f3-a.md → Decisions](spec/f3-a.md#decisions)
+- Changes to a booked class: [spec/f3-b.md → Decisions](spec/f3-b.md#decisions)
+- Calendar: [spec/f3-c.md → Decisions](spec/f3-c.md#decisions)
