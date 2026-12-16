@@ -25,7 +25,7 @@
   {% if r.cancellable %}{% if r.refund is not None %}
   <form method="post" action="/bookings/{{ r.b.id }}/cancel" data-testid="cancel-confirm">{% csrf_token %}
     <div data-testid="cancel-refund-preview" data-refund="{{ r.refund }}">Hủy bây giờ: hoàn {{ r.refund }}/{{ r.b.credits_paid }} buổi
-      {% if r.refund == r.b.credits_paid %}(hủy trước 24 giờ){% elif r.refund %}(50%, hủy dưới 24 giờ){% else %}(hủy dưới 24 giờ, không đủ hoàn){% endif %}</div>
+      {% if r.schedule_changed %}(lớp đã đổi giờ: hoàn 100%){% elif r.refund == r.b.credits_paid %}(hủy trước 24 giờ){% elif r.refund %}(50%, hủy dưới 24 giờ){% else %}(hủy dưới 24 giờ, không đủ hoàn){% endif %}</div>
     <button class="danger" type="submit" data-testid="btn-confirm-cancel">Xác nhận hủy</button>
     <a class="btn secondary" href="/me" data-testid="btn-keep-booking">Giữ chỗ</a></form>
   {% else %}

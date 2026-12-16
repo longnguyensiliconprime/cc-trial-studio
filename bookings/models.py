@@ -26,6 +26,12 @@ class Booking(models.Model):
     marked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # F3-B: when the admin last moved this class's start by more than 60 minutes while this booking was active.
+    # The member may cancel with a full refund in [schedule_changed_at, schedule_changed_at + 48 h).
+    schedule_changed_at = models.DateTimeField(null=True, blank=True)
+    # Why refunded_credits is what it is, for member cancellations: "NOTICE" (the refund tiers) or
+    # "SCHEDULE_CHANGED". Blank for older rows and other statuses (see services.refund_reason).
+    refund_reason = models.CharField(max_length=20, blank=True, default="")
 
     class Meta:
         constraints = [
