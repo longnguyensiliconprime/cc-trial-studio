@@ -1,0 +1,41 @@
+name: changelog-required
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The PR adds a line under "## [Unreleased]" in CHANGELOG.md
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys
+          def section(rev):
+              try:
+                  text = subprocess.run(["git", "show", f"{rev}:CHANGELOG.md"], capture_output=True, text=True, check=True).stdout
+              except subprocess.CalledProcessError:
+                  return None
+              out, on = [], False
+              for line in text.splitlines():
+                  if line.strip().startswith("## "):
+                      on = line.strip().lower().startswith("## [unreleased]")
+                      continue
+                  if on and line.strip():
+                      out.append(line.strip())
+              return out
+          base, head = section(os.environ["BASE"]), section(os.environ["HEAD"])
+          if head is None:
+              sys.exit("CHANGELOG.md is missing.")
+          added = [l for l in head if l not in (base or [])]
+          if not added:
+              sys.exit('This PR must add at least one line under "## [Unreleased]" in CHANGELOG.md.')
+          print("New changelog lines:", *added, sep="\n  ")
+          PY
