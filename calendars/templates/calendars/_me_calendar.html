@@ -1,0 +1,8 @@
+<h2>Lịch của tôi</h2>
+<div class="card" data-testid="calendar-feed">
+  <p>Thêm liên kết này vào Google Calendar, Apple Calendar hoặc Outlook (mục "Đăng ký theo URL") để lịch tập
+    tự cập nhật. Đừng chia sẻ liên kết: ai có nó đều xem được lịch của bạn.</p>
+  <input type="text" readonly value="{{ calendar.url }}" data-testid="calendar-feed-url" style="width:100%">
+  <form method="post" action="/me/calendar/rotate">{% csrf_token %}
+    <button class="secondary" type="submit" data-testid="btn-rotate-calendar">Tạo liên kết mới (vô hiệu liên kết cũ)</button></form>
+</div>

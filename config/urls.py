@@ -17,8 +17,10 @@ urlpatterns = [
     path("api/", include("classes.urls")),
     path("api/", include("billing.urls")),
     path("api/", include("bookings.urls")),
+    path("api/", include("calendars.urls")),
     path("fakepay/<uuid:checkout_id>", fakepay.page),
     path("fakepay/<uuid:checkout_id>/<str:result>", fakepay.press),
+    path("", include("calendars.web_urls")),
     path("", include("web.urls")),
 ]
 

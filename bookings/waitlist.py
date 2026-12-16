@@ -184,7 +184,7 @@ def promote(cls: StudioClass) -> list[Notice]:
         adjust_balance(member.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
         entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.PROMOTED, now, booking
         entry.save(update_fields=["status", "ended_at", "booking"])
-        notices += [services.confirmation_email(member, cls), _promoted_email(member, cls)]
+        notices += [services.confirmation_email(booking), _promoted_email(member, cls)]
         free -= 1
     return notices
 
@@ -245,7 +245,7 @@ def accept(user, entry_id) -> Booking:
         adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
         entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.ACCEPTED, now, booking
         entry.save(update_fields=["status", "ended_at", "booking"])
-    services.confirmation_email(user, cls)()
+    services.confirmation_email(booking)()
     return Booking.objects.select_related("studio_class__instructor").get(pk=booking.pk)
 
 
