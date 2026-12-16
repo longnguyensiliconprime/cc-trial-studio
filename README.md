@@ -49,9 +49,11 @@ billing/   credit packs, checkouts, append-only credit ledger, HMAC-verified ide
 bookings/  bookings with row locks (class, then member) so capacity and balance hold under concurrency;
            waitlist.py = the line for full classes and promotion (or a 30-min offer close to the start) when a spot frees up;
            attendance.py = marking attended/no_show; suspensions.py = the no-show booking ban
-jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist offer-expiry and closing, and auto-attend and series-extend jobs; run_due_jobs() is shared by the
+jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist offer-expiry and closing, and auto-attend, series-extend and membership renewal/expiry jobs; run_due_jobs() is shared by the
            `run_worker` loop (compose service `worker`, every 30 s) and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
+memberships/ monthly unlimited plans (F4): subscribe via FakePay, free bookings with a daily limit,
+           renewal attempts answered on /fakepay/renewals, grace and expiry
 calendars/ private per-member .ics feed (/cal/<token>.ics, rotatable token) and the booking confirmation's .ics attachment
 ```
 

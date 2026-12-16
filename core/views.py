@@ -71,3 +71,33 @@ def test_jobs_run(request):
     from jobs.runner import run_due_jobs
 
     return JsonResponse({"ran": run_due_jobs()})
+
+
+@_test_hook
+def test_fakepay_renewal(request):
+    """FakePay answers the membership's open renewal attempt (starting one if none is open) with
+    renewal.succeeded or renewal.failed, delivered to the webhook like a button press on /fakepay/renewals."""
+    from core.errors import ApiError
+    from memberships import fakepay, services
+
+    try:
+        payload = json.loads(request.body or b"{}")
+    except ValueError:
+        return json_error(400, "BAD_REQUEST", "JSON không hợp lệ.")
+    payload = payload if isinstance(payload, dict) else {}
+    mid, outcome = payload.get("membershipId"), payload.get("outcome")
+    fields = {}
+    if not isinstance(mid, int) or isinstance(mid, bool) or not 0 < mid < 2**63:
+        fields["membershipId"] = "Phải là mã gói thành viên."
+    if outcome not in ("succeeded", "failed"):
+        fields["outcome"] = "Phải là 'succeeded' hoặc 'failed'."
+    if fields:
+        return JsonResponse({"error": {"code": "VALIDATION_ERROR", "message": "Dữ liệu không hợp lệ.",
+                                       "fields": fields}}, status=422)
+    try:
+        renewal = services.pending_or_start(mid, clock.now())
+    except ApiError as e:
+        return json_error(e.status_code, e.code, e.message)
+    status = fakepay.deliver(renewal, outcome)
+    renewal.refresh_from_db()
+    return JsonResponse({"renewalId": str(renewal.id), "webhookStatus": status, "renewalStatus": renewal.status})

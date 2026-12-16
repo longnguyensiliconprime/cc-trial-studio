@@ -16,7 +16,7 @@ button{width:100%;padding:12px;border:0;border-radius:8px;font:inherit;color:#ff
 <div class="box">
   <div class="logo">FakePay</div>
   <p class="muted">Cổng thanh toán giả lập (môi trường thử nghiệm)</p>
-  <div>{{ c.pack.name }} · {{ c.credits }} buổi</div>
+  <div>{% if c.plan_id %}{{ c.plan.name }} · gói thành viên 1 tháng{% else %}{{ c.pack.name }} · {{ c.credits }} buổi{% endif %}</div>
   <div class="amt">{{ amount }}</div>
   <p class="muted">Mã giao dịch: {{ c.id }} · Trạng thái: {{ c.status }}</p>
   <form method="post" action="/fakepay/{{ c.id }}/success">{% csrf_token %}

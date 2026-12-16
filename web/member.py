@@ -17,6 +17,8 @@ from classes import services as classes
 from core import clock
 from core.errors import ApiError
 from core.validation import parse_day
+from memberships import services as memberships
+from memberships.models import Membership, Plan
 
 
 def role_required(role, back="/"):
@@ -114,6 +116,9 @@ REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled
            "class_cancelled": "Lớp bị hủy (hoàn)"}
 
 
+MEMBERSHIP_LABELS = {"active": "Đang hoạt động", "grace": "Đang gia hạn (3 ngày)", "expired": "Đã hết hạn"}
+
+
 STATUS_LABELS = {"booked": "Đã đặt", "cancelled": "Đã hủy", "late_cancelled": "Hủy muộn",
                  "class_cancelled": "Lớp bị hủy", "attended": "Đã tham gia", "no_show": "Vắng mặt"}
 
@@ -129,9 +134,18 @@ def me_page(request):
         if r["cancellable"] and confirming == str(b.id):
             r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now, b)
             r["schedule_changed"] = class_changes.free_cancel_open(b, now)
+            # Same rule as bookings.cancel_booking: under 24 h notice is late unless the schedule-change window is open.
+            r["late"] = b.studio_class.starts_at - now < bookings.FULL_REFUND_NOTICE and not r["schedule_changed"]
         rows.append(r)
     suspension = suspensions.active(request.user.id, now)
+    m = Membership.objects.filter(user=request.user).select_related("plan").order_by("-id").first()
+    live = m is not None and m.status != Membership.Status.EXPIRED
     ctx = {
+        "membership": m and {"m": m, "live": live, "status": MEMBERSHIP_LABELS[m.status],
+                             "period_end": clock.format_vi(m.period_end),
+                             "until": clock.format_vi(memberships.access_until(m))},
+        "plans": [] if live else [{"p": p, "price": billing.vnd(p.price_vnd)}
+                                  for p in Plan.objects.filter(active=True).order_by("price_vnd", "id")],
         "suspended_until": clock.format_vi(suspension.until) if suspension else None,
         "credits": billing.credits_for(request.user),
         "bookings": rows,
@@ -152,7 +166,14 @@ def me_page(request):
 @role_required("member", back="/me")
 def cancel_booking_action(request, pk):
     return act(request, lambda: bookings.cancel_booking(request.user, pk),
-               lambda b: f"Đã hủy đặt lớp, hoàn {b.refunded_credits}/{b.credits_paid} buổi.", "/me")
+               lambda b: _cancelled_message(b), "/me")
+
+
+def _cancelled_message(b) -> str:
+    if b.membership_id:
+        late = " (hủy muộn, dưới 24 giờ)" if b.status == "late_cancelled" else ""
+        return f"Đã hủy đặt lớp{late}. Lượt đặt bằng gói thành viên không được hoàn buổi."
+    return f"Đã hủy đặt lớp, hoàn {b.refunded_credits}/{b.credits_paid} buổi."
 
 
 @require_POST
@@ -164,3 +185,22 @@ def buy_action(request, pk):
         messages.error(request, e.message)
         return redirect("/me")
     return redirect(f"/fakepay/{c.id}")
+
+
+@require_POST
+@role_required("member", back="/me")
+def subscribe_action(request, pk):
+    try:
+        c = memberships.start_checkout(request.user, pk)
+    except ApiError as e:
+        messages.error(request, e.message)
+        return redirect("/me")
+    return redirect(f"/fakepay/{c.id}")
+
+
+@require_POST
+@role_required("member", back="/me")
+def auto_renew_action(request):
+    on = request.POST.get("autoRenew") == "1"
+    return act(request, lambda: memberships.set_auto_renew(request.user, {"autoRenew": on}),
+               "Đã bật tự động gia hạn." if on else "Đã tắt tự động gia hạn.", "/me")

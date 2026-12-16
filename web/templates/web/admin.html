@@ -72,6 +72,21 @@
   </table>
 </div>
 
+<h2 id="plans">Gói thành viên</h2>
+<div class="card">
+  <form method="post" action="/admin/plans" class="grid2">{% csrf_token %}
+    <div><label for="pl-name">Tên gói</label><input id="pl-name" name="name" data-testid="input-plan-name" required></div>
+    <div><label for="pl-price">Giá mỗi tháng (VND)</label><input id="pl-price" type="number" min="1" name="price" data-testid="input-plan-price" required></div>
+    <div><label for="pl-max">Số lớp tối đa mỗi ngày</label><input id="pl-max" type="number" min="1" max="100" name="maxPerDay" value="1" data-testid="input-plan-max-per-day"></div>
+    <div style="align-self:end"><p><button type="submit" data-testid="btn-save-plan">Thêm gói thành viên</button></p></div>
+  </form>
+  <table>
+    {% for it in plans %}
+    <tr data-testid="admin-plan-row"><td>{{ it.p.name }}</td><td>{{ it.price }}/tháng</td><td>{{ it.p.max_bookings_per_day }} lớp/ngày</td></tr>
+    {% empty %}<tr><td class="muted">Chưa có gói thành viên.</td></tr>{% endfor %}
+  </table>
+</div>
+
 <h2 id="instructors">Giảng viên</h2>
 <div class="card">
   <form method="post" action="/admin/instructors" class="grid2">{% csrf_token %}

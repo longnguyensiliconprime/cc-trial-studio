@@ -19,7 +19,7 @@ from billing.services import sign, vnd
 
 
 def _checkout(checkout_id) -> Checkout:
-    c = Checkout.objects.select_related("pack").filter(pk=checkout_id).first()
+    c = Checkout.objects.select_related("pack", "plan").filter(pk=checkout_id).first()
     if c is None:
         raise Http404
     return c
@@ -52,7 +52,7 @@ def press(request, checkout_id, result):
         raise Http404
     event = {
         "eventId": f"evt_{uuid.uuid4().hex}",
-        "type": "checkout.succeeded" if result == "success" else "checkout.failed",
+        "type": f"{'subscription' if c.plan_id else 'checkout'}.{'succeeded' if result == 'success' else 'failed'}",
         "checkoutId": str(c.id),
         "amountVnd": c.amount_vnd,
     }
@@ -60,7 +60,8 @@ def press(request, checkout_id, result):
     status = deliver(body, sign(body))
     c.refresh_from_db()
     if c.status == Checkout.Status.PAID:
-        messages.success(request, f"Thanh toán thành công: +{c.credits} buổi.")
+        messages.success(request, f"Đã đăng ký gói thành viên \"{c.plan.name}\"." if c.plan_id
+                         else f"Thanh toán thành công: +{c.credits} buổi.")
     elif result == "fail":
         messages.error(request, "Thanh toán thất bại.")
     else:
