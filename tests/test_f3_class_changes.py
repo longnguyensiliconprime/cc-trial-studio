@@ -258,6 +258,109 @@ def test_only_bookings_active_at_the_change_get_the_window(now, admin_api, make_
     assert b["freeCancelUntil"] is None
 
 
+def _wait(client_for, user, c):
+    r = client_for(user).post(f"/api/classes/{c.id}/waitlist")
+    assert r.status_code == 201, r.json()
+    return r.json()["entryId"]
+
+
+def test_waitlisted_member_promoted_by_the_same_edit_gets_the_window(now, admin_api, make_class, booked, make_user,
+                                                                     give_credits, client_for, outbox):
+    """Review R1-1: capacity up and start moved by 3 h in one PATCH; the promoted member keeps the window."""
+    c = make_class(starts_at=now + timedelta(hours=3), capacity=1, credit_cost=4)
+    booked(c)
+    w = make_user("member")
+    give_credits(w, 4)
+    _wait(client_for, w, c)
+    outbox.clear()
+    r = _patch(admin_api, c, startsAt=(c.starts_at + timedelta(hours=3)).isoformat(), capacity=2)
+    assert r.status_code == 200, r.json()
+    [m] = [m for m in _changed(outbox) if m.to[0] == w.email]
+    assert "nếu bạn nhận được chỗ từ danh sách chờ" in m.body
+    api = client_for(w)
+    [b] = api.get("/api/me/bookings").json()
+    assert b["status"] == "booked" and b["freeCancelUntil"] == clock.iso(now + timedelta(hours=48))
+    b = api.delete(f"/api/bookings/{b['id']}").json()  # ~6 h before the start: the tiers would give 50%
+    assert (b["status"], b["refundedCredits"], b["refundReason"]) == ("cancelled", 4, "SCHEDULE_CHANGED")
+
+
+def test_waitlisted_member_promoted_later_in_the_window_gets_it(now, admin_api, make_class, booked, make_user,
+                                                                give_credits, client_for):
+    c = make_class(starts_at=now + timedelta(hours=30), capacity=1, credit_cost=4)
+    _, first_api, first = booked(c)
+    w = make_user("member")
+    give_credits(w, 4)
+    _wait(client_for, w, c)
+    _move(admin_api, c, timedelta(hours=2))  # starts at now + 32 h
+    clock.set_override(now + timedelta(hours=20))  # 12 h notice: the first member's own window still applies
+    assert first_api.delete(f"/api/bookings/{first}").json()["refundReason"] == "SCHEDULE_CHANGED"
+    api = client_for(w)
+    [b] = api.get("/api/me/bookings").json()  # promoted (more than 2 h before the start)
+    b = api.delete(f"/api/bookings/{b['id']}").json()
+    assert (b["status"], b["refundedCredits"], b["refundReason"]) == ("cancelled", 4, "SCHEDULE_CHANGED")
+
+
+def test_accepted_offers_get_the_window(now, admin_api, make_class, booked, make_user,
+                                                                     give_credits, client_for):
+    c = make_class(starts_at=now + timedelta(hours=3), capacity=2, credit_cost=4)
+    _, a_api, a = booked(c)
+    booked(c)
+    offered, own = make_user("member"), make_user("member")
+    give_credits(offered, 4)
+    give_credits(own, 4)
+    offered_entry = _wait(client_for, offered, c)
+    _wait(client_for, own, c)
+    _move(admin_api, c, -timedelta(minutes=90))  # starts at now + 90 min: freed spots are offered now
+    a_api.delete(f"/api/bookings/{a}")
+    r = client_for(offered).post(f"/api/waitlist/{offered_entry}/accept")
+    assert r.status_code in (200, 201), r.json()
+    r = client_for(offered).delete(f"/api/bookings/{r.json()['id']}").json()
+    assert (r["refundedCredits"], r["refundReason"]) == (4, "SCHEDULE_CHANGED")
+
+    # The spot `offered` just gave back is offered to `own`, the next in line.
+    [entry] = client_for(own).get("/api/me/waitlist").json()
+    assert entry["status"] == "offered"
+    r = client_for(own).post(f"/api/waitlist/{entry['entryId']}/accept")
+    assert r.status_code in (200, 201), r.json()
+    r = client_for(own).delete(f"/api/bookings/{r.json()['id']}").json()
+    assert (r["refundedCredits"], r["refundReason"]) == (4, "SCHEDULE_CHANGED")
+
+
+def test_waitlisted_member_booked_directly_while_in_line_gets_the_window(now, admin_api, make_class, booked,
+                                                                         make_user, give_credits, client_for):
+    """A spot freed while the member is short of credits stays open; booking it themselves keeps the window."""
+    c = make_class(starts_at=now + timedelta(hours=10), capacity=1, credit_cost=4)
+    _, a_api, a = booked(c)
+    w = make_user("member")
+    _wait(client_for, w, c)  # no credits yet: promotion skips them
+    _move(admin_api, c, timedelta(hours=2))
+    a_api.delete(f"/api/bookings/{a}")
+    give_credits(w, 4)
+    r = client_for(w).post(f"/api/classes/{c.id}/bookings")
+    assert r.status_code == 201, r.json()
+    r = client_for(w).delete(f"/api/bookings/{r.json()['id']}").json()
+    assert (r["refundedCredits"], r["refundReason"]) == (4, "SCHEDULE_CHANGED")
+
+
+def test_promotion_after_the_window_or_joining_after_the_change_gets_none(now, admin_api, make_class, booked,
+                                                                         make_user, give_credits, client_for):
+    c = make_class(starts_at=now + timedelta(days=4), capacity=1, credit_cost=4)
+    _, first_api, first = booked(c)
+    early, late = make_user("member"), make_user("member")
+    give_credits(early, 4)
+    give_credits(late, 4)
+    _wait(client_for, early, c)
+    _move(admin_api, c, timedelta(hours=2))
+    _wait(client_for, late, c)  # joined after the change: not stamped
+    clock.set_override(now + timedelta(hours=80))  # window over; ~18 h notice
+    first_api.delete(f"/api/bookings/{first}")  # early is promoted now, after the window
+    [b] = client_for(early).get("/api/me/bookings").json()
+    r = client_for(early).delete(f"/api/bookings/{b['id']}").json()  # late is promoted
+    assert (r["refundedCredits"], r["refundReason"]) == (2, "NOTICE")
+    [b] = client_for(late).get("/api/me/bookings").json()
+    assert b["freeCancelUntil"] is None
+
+
 def test_a_later_big_change_restarts_the_window(now, admin_api, make_class, booked):
     c = make_class(starts_at=now + timedelta(days=4), credit_cost=4)
     _, api, bid = booked(c)

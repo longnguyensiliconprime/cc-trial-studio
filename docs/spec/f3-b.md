@@ -12,12 +12,19 @@ under [Decisions](#decisions) below.
 - Other edits (title, description, capacity, credit cost, or re-sending the same values) send nothing.
 
 ## Free cancel after a schedule change
-- If an edit moves `startsAt` by more than 60 minutes (earlier or later), each booking that is `booked` at that
-  moment may be cancelled with a 100% refund during `[change, change + 48 h)`, as long as the class has not
-  started, whatever the refund tiers of F2 would give. The email to those members says so and gives the deadline.
+- If an edit moves `startsAt` by more than 60 minutes (earlier or later), the members told about it may cancel
+  with a 100% refund during `[change, change + 48 h)`, as long as the class has not started, whatever the refund
+  tiers of F2 would give:
+  - each booking that is `booked` at that moment;
+  - for members in the waitlist at that moment (`waiting`/`offered`), the booking they later get from that place
+    in line: by promotion (in the same edit, e.g. when the capacity also goes up, or later), by accepting an
+    offer, or by booking a freed spot themselves while still in line. The window is the same one, counted from
+    the change, not from when they got the booking.
+  The email says so and gives the deadline (for waitlisted members: "if you get a spot").
 - Such a cancellation (`DELETE /api/bookings/{id}`) → status `cancelled`, `refundedCredits` = credits paid,
   `refundReason: "SCHEDULE_CHANGED"`.
-- Bookings made after the change, and members who were only on the waitlist, don't get the window.
+- Bookings made after the change by members who were neither booked nor in line at that moment don't get the
+  window, and neither do bookings made once it has closed.
 
 ## Booking objects
 Every booking object (`GET /api/me/bookings`, the cancel response, …) gains:
@@ -50,10 +57,14 @@ Every booking object (`GET /api/me/bookings`, the cancel response, …) gains:
   Inside the window the reason is `SCHEDULE_CHANGED` even when the notice alone would also give 100%.
 - **Status.** A schedule-change cancellation is `cancelled` (not `late_cancelled`) even under 24 h notice.
 - **Who is emailed.** Active bookings and open waitlist entries, one email per member; cancelled bookings and
-  closed entries are not. Changes to a cancelled class are refused anyway (409). Waitlisted members are told,
-  but they get no free-cancel window (they hold no booking).
-- **Data.** `Booking.schedule_changed_at` (window start; the end is +48 h) and `Booking.refund_reason`
-  (migration `bookings/0005`).
+  closed entries are not. Changes to a cancelled class are refused anyway (409).
+- **Waitlisted members' window.** The issue gives the free cancel to "those members", meaning booked *and*
+  waitlisted. A waitlisted member has nothing to cancel until they get a spot, so the stamp goes on the waitlist
+  entry. A booking inserted while that member's entry is still in line inherits it (a `pre_save` hook on
+  `Booking`, `class_changes.inherit_window`, so `book`, `promote` and `accept` stay untouched). A member who
+  left the line before getting a spot loses it.
+- **Data.** `Booking.schedule_changed_at` (window start; the end is +48 h), `WaitlistEntry.schedule_changed_at`
+  (the same, for members in line) and `Booking.refund_reason` (migration `bookings/0005`).
 - **Conflict check scope.** On edits it runs only when the instructor, start or duration actually changes, so
   overlaps created before this rule don't block unrelated edits (title, capacity). It covers classes in the past
   too: any two scheduled classes of one instructor must not overlap.

@@ -4,10 +4,13 @@ When the admin changes a class's instructor or time, every member with an active
 no_show) or still in its waitlist (waiting, offered) gets "Lớp học có thay đổi" showing old -> new.
 
 "Time" means the start or the end: a new `startsAt` or a new duration. If `startsAt` moves by more than 60 minutes
-(either way), bookings still `booked` at that moment get a 48-hour free-cancel window: cancelling in
-[change, change + 48 h), before the class starts, refunds 100% (status `cancelled`, refundReason
-`SCHEDULE_CHANGED`) whatever the notice. A later big shift starts a new window; a later small one leaves an open
-window as it is. The shift is measured per edit, against the start just before that edit.
+(either way), the members told about it get a 48-hour free-cancel window: cancelling in [change, change + 48 h),
+before the class starts, refunds 100% (status `cancelled`, refundReason `SCHEDULE_CHANGED`) whatever the notice.
+Bookings still `booked` at that moment are stamped directly. Waitlist entries still in line are stamped too, and
+the booking the member later gets from that place in line (promotion, an accepted offer, or booking a freed spot
+themselves while still in line) inherits the stamp, so the window is the same [change, change + 48 h).
+A later big shift starts a new window; a later small one leaves an open window as it is. The shift is measured
+per edit, against the start just before that edit.
 
 Callers hold the class row lock (and the instructor row lock, see classes.conflicts); this module then locks the
 affected members' rows in id order. Emails are returned as callables to send after commit.
@@ -52,6 +55,18 @@ def free_cancel_open(booking: Booking, now) -> bool:
     return at is not None and at <= now < at + FREE_CANCEL and now < booking.studio_class.starts_at
 
 
+def inherit_window(sender, instance: Booking, **kwargs) -> None:
+    """pre_save on Booking: a new booking taken from a waitlist place that a big shift stamped gets that stamp.
+    Every booking path (book, promote, accept) inserts the booking while the entry is still waiting/offered."""
+    if not instance._state.adding or instance.schedule_changed_at is not None:
+        return
+    instance.schedule_changed_at = (
+        WaitlistEntry.objects.filter(user_id=instance.user_id, studio_class_id=instance.studio_class_id,
+                                     status__in=IN_LINE, schedule_changed_at__isnull=False)
+        .values_list("schedule_changed_at", flat=True).first()
+    )
+
+
 def on_change(before: Snapshot, class_id, now) -> list[Notice]:
     """Compare the class (already updated, still locked) with `before`; record free-cancel windows and return the
     "Lớp học có thay đổi" emails. Returns [] when neither the instructor nor the time changed."""
@@ -65,11 +80,13 @@ def on_change(before: Snapshot, class_id, now) -> list[Notice]:
     ids = {b.user_id for b in bookings} | {e.user_id for e in entries}
     members = {u.pk: u for u in User.objects.select_for_update().filter(pk__in=ids).order_by("pk")}
 
-    free_until, free_members = now + FREE_CANCEL, set()
+    free_until, free_members, free_waiting = now + FREE_CANCEL, set(), set()
     if abs(cls.starts_at - before.starts_at) > BIG_SHIFT:
         open_ = [b for b in bookings if b.status == Booking.Status.BOOKED]
         Booking.objects.filter(pk__in=[b.id for b in open_]).update(schedule_changed_at=now)
+        WaitlistEntry.objects.filter(pk__in=[e.id for e in entries]).update(schedule_changed_at=now)
         free_members = {b.user_id for b in open_}
+        free_waiting = {e.user_id for e in entries} - free_members
 
     lines = []
     if instructor_changed:
@@ -82,6 +99,9 @@ def on_change(before: Snapshot, class_id, now) -> list[Notice]:
         if uid in free_members:
             extra = (f"\nVì lớp đổi giờ hơn 60 phút, bạn có thể hủy và được hoàn 100% số buổi "
                      f"đến {clock.format_vi(free_until)} (trước giờ học).")
+        elif uid in free_waiting:
+            extra = (f"\nVì lớp đổi giờ hơn 60 phút, nếu bạn nhận được chỗ từ danh sách chờ, bạn có thể hủy và được "
+                     f"hoàn 100% số buổi đến {clock.format_vi(free_until)} (trước giờ học).")
         notices.append(_email(members[uid], cls, lines, extra))
     return notices
 
