@@ -27,9 +27,13 @@ def to_dict(t: CalendarToken) -> dict:
     return {"url": feed_url(t.token), "token": t.token, "createdAt": clock.iso(t.created_at)}
 
 
+def _existing(user) -> CalendarToken | None:
+    return CalendarToken.objects.filter(user=user).first()
+
+
 def token_for(user) -> CalendarToken:
     """The member's current token, created on first use."""
-    t = CalendarToken.objects.filter(user=user).first()
+    t = _existing(user)
     if t is not None:
         return t
     try:
@@ -41,10 +45,11 @@ def token_for(user) -> CalendarToken:
 
 def rotate(user) -> CalendarToken:
     """Replace the member's token; the old feed URL stops working immediately."""
+    # Make sure the row exists first: SELECT ... FOR UPDATE on no rows locks nothing, so creating it here would
+    # race a concurrent first token_for(); token_for() already handles that race.
+    token_for(user)
     with transaction.atomic():
-        t = CalendarToken.objects.select_for_update().filter(user=user).first()
-        if t is None:
-            return CalendarToken.objects.create(user=user, token=_new_token(), created_at=clock.now())
+        t = CalendarToken.objects.select_for_update().get(user=user)
         t.token, t.created_at = _new_token(), clock.now()
         t.save(update_fields=["token", "created_at"])
         return t

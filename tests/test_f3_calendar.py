@@ -285,3 +285,43 @@ def test_me_page_shows_feed_and_rotates(client, api, member):
 def test_web_rotate_requires_member(client):
     r = client.post("/me/calendar/rotate")
     assert r.status_code == 302 and r["Location"].startswith("/login")
+
+
+def test_first_rotation_racing_first_creation(api, member_api, member, monkeypatch):
+    """A concurrent first GET inserts the member's row after rotate() saw none (review R1-1): 200, not 500."""
+    from calendars import services
+
+    real_existing = services._existing
+    raced = []
+
+    def existing(user):
+        found = real_existing(user)
+        if found is None and not raced:  # the competing request commits its insert right after our check
+            raced.append(CalendarToken.objects.create(user=user, token="competitor-token", created_at=clock.now()))
+        return found
+
+    monkeypatch.setattr(services, "_existing", existing)
+    r = member_api.post("/api/me/calendar-token")
+    assert r.status_code == 200
+    assert raced
+    token = r.json()["token"]
+    assert token != "competitor-token"
+    assert CalendarToken.objects.get(user=member).token == token
+    assert api.get("/cal/competitor-token.ics").status_code == 404
+    assert api.get(f"/cal/{token}.ics").status_code == 200
+
+
+def test_first_get_racing_first_get(member, monkeypatch):
+    """Two first-time token_for() calls: the loser returns the winner's row."""
+    from calendars import services
+
+    real_existing = services._existing
+
+    def existing(user):
+        found = real_existing(user)
+        if found is None:
+            CalendarToken.objects.create(user=user, token="winner-token", created_at=clock.now())
+        return found
+
+    monkeypatch.setattr(services, "_existing", existing)
+    assert services.token_for(member).token == "winner-token"
