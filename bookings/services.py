@@ -1,8 +1,10 @@
 """Booking rules. Lock order everywhere: class row, then waitlist entries, then user rows (billing.adjust_balance)."""
 
+import logging
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import F
 
 from accounts.models import User
 from billing.services import adjust_balance
@@ -13,7 +15,9 @@ from classes import services as class_services
 from classes.models import StudioClass
 from core import clock, emails
 from core.errors import ApiError
+from memberships import services as memberships
 
+log = logging.getLogger(__name__)
 BOOKED = Booking.Status.BOOKED
 # Member cancellation refunds by notice: >= 24 h -> 100%, >= 2 h -> 50% (rounded down), under 2 h -> nothing.
 FULL_REFUND_NOTICE = timedelta(hours=24)
@@ -23,6 +27,7 @@ HALF_REFUND_NOTICE = timedelta(hours=2)
 # refundReason of a member cancellation: the tiers above, or the full refund after a schedule change (F3-B).
 NOTICE = "NOTICE"
 SCHEDULE_CHANGED = "SCHEDULE_CHANGED"
+MEMBERSHIP_EXPIRED = "MEMBERSHIP_EXPIRED"  # F4: cancelled by the studio because the membership it used expired
 
 
 def refund_for(cls, credits_paid: int, now, booking: Booking | None = None) -> int:
@@ -89,6 +94,24 @@ def check_bookable(cls, now) -> None:
         raise ApiError(409, "CLASS_STARTED", "Lớp học đã bắt đầu.")
 
 
+def paid_line(b: Booking) -> str:
+    return "Đặt bằng gói thành viên, không trừ buổi." if b.membership_id else f"Đã trừ {b.credits_paid} buổi."
+
+
+def new_booking(user_id, cls, now) -> Booking:
+    """Create a booking and pay for it. Caller holds the class row lock. While the member has a usable
+    membership the booking costs no credits and counts towards its daily limit (409 DAILY_LIMIT); otherwise
+    the class's credits are deducted (402 INSUFFICIENT_CREDITS). Locks the member row, then the membership."""
+    User.objects.select_for_update().filter(pk=user_id).values_list("pk", flat=True).first()
+    m = memberships.usable(user_id, now, lock=True)
+    if m is not None:
+        memberships.check_daily_limit(m, cls)
+        return Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=0, membership=m, created_at=now)
+    booking = Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
+    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+    return booking
+
+
 def confirmation_email(booking):
     """The booking confirmation with the class as an .ics attachment, as a callable to run after the
     transaction commits."""
@@ -99,7 +122,7 @@ def confirmation_email(booking):
             user.email,
             "Xác nhận đặt lớp",
             f"Xin chào {user.full_name},\n\nBạn đã đặt lớp \"{cls.title}\" vào {clock.format_vi(cls.starts_at)} "
-            f"với {cls.instructor.full_name}.\nĐã trừ {cls.credit_cost} buổi.\n"
+            f"với {cls.instructor.full_name}.\n{paid_line(booking)}\n"
             f"Tệp lịch (.ics) đính kèm để thêm buổi học vào lịch của bạn.\n\nStudio",
             attachments=[booking_attachment(booking)],
         )
@@ -117,8 +140,7 @@ def book(user, class_id) -> Booking:
         suspensions.check_can_book(user.id, now)
         if taken(cls) >= cls.capacity:
             raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
-        booking = Booking.objects.create(user=user, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-        adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+        booking = new_booking(user.id, cls, now)
         waitlist.mark_booked(user, cls)
     booking = Booking.objects.select_related("studio_class__instructor", "user").get(pk=booking.pk)
     confirmation_email(booking)()
@@ -151,7 +173,11 @@ def cancel_booking(user, booking_id) -> Booking:
             adjust_balance(user.id, booking.refunded_credits, "booking_cancelled", f"booking:{booking.id}")
         notices = waitlist.promote(cls)
     refund_line = f"Đã hoàn {refund}/{booking.credits_paid} buổi vào tài khoản."
-    if changed:
+    if booking.membership_id:
+        refund_line = "Lượt đặt bằng gói thành viên: không hoàn buổi."
+        if late:
+            refund_line += " (Hủy dưới 24 giờ trước giờ học được tính là hủy muộn.)"
+    elif changed:
         refund_line += " (Lớp đã đổi giờ hơn 60 phút: hoàn 100% trong 48 giờ sau thay đổi.)"
     elif late:
         refund_line += " (Hủy dưới 24 giờ trước giờ học: hoàn 50%; dưới 2 giờ: không hoàn.)"
@@ -183,16 +209,63 @@ def cancel_class(class_id) -> StudioClass:
         for b in affected:
             b.status, b.cancelled_at, b.refunded_credits = Booking.Status.CLASS_CANCELLED, now, b.credits_paid
             b.save(update_fields=["status", "cancelled_at", "refunded_credits"])
-            adjust_balance(b.user_id, b.credits_paid, "class_cancelled", f"booking:{b.id}")
+            if b.credits_paid:  # nothing to refund for a membership booking
+                adjust_balance(b.user_id, b.credits_paid, "class_cancelled", f"booking:{b.id}")
         waitlist.close_for_cancelled_class(cls)
     for b in affected:
         emails.send_quietly(
             b.user.email,
             "Lớp học đã bị hủy",
             f"Xin chào {b.user.full_name},\n\nRất tiếc, lớp \"{cls.title}\" ({clock.format_vi(cls.starts_at)}) "
-            f"đã bị hủy. Đã hoàn {b.credits_paid} buổi vào tài khoản của bạn.\n\nStudio",
+            f"đã bị hủy. "
+            + (f"Đã hoàn {b.credits_paid} buổi vào tài khoản của bạn." if b.credits_paid else
+               "Lượt đặt bằng gói thành viên được hủy, không trừ buổi nào.")
+            + "\n\nStudio",
         )
     return class_services.get_class(cls.pk)
+
+
+def cancel_after_expiry(now) -> int:
+    """Job: bookings made through a membership that has expired, for classes starting at or after the expiry
+    (and not started yet), are cancelled: no refund (nothing was paid), the spot goes to the waitlist, and the
+    member gets an email. Each booking is handled in its own transaction; failures are retried next tick."""
+    due = (
+        Booking.objects.filter(
+            status=BOOKED, membership__status="expired", studio_class__status=StudioClass.Status.SCHEDULED,
+            studio_class__starts_at__gte=F("membership__expired_at"), studio_class__starts_at__gt=now,
+        )
+        .order_by("studio_class__starts_at", "id")
+        .values_list("pk", "studio_class_id")
+    )
+    done = 0
+    for pk, cls_id in list(due):
+        try:
+            done += _cancel_expired_one(pk, cls_id, now)
+        except Exception:  # noqa: BLE001 - one booking must not block the others
+            log.exception("cancelling booking %s after membership expiry failed; will retry next tick", pk)
+    return done
+
+
+def _cancel_expired_one(pk, cls_id, now) -> int:
+    with transaction.atomic():
+        cls = locked_class(cls_id)
+        b = Booking.objects.select_for_update(of=("self",)).select_related("user").filter(pk=pk, status=BOOKED).first()
+        if b is None or cls.starts_at <= now:
+            return 0
+        waitlist.lock_members(cls, also=[b.user_id])
+        b.status, b.cancelled_at, b.refunded_credits = Booking.Status.CANCELLED, now, 0
+        b.refund_reason = MEMBERSHIP_EXPIRED
+        b.save(update_fields=["status", "cancelled_at", "refunded_credits", "refund_reason"])
+        notices = waitlist.promote(cls)
+    emails.send_quietly(
+        b.user.email,
+        "Đã hủy đặt lớp",
+        f"Xin chào {b.user.full_name},\n\nGói thành viên của bạn đã hết hạn nên lượt đặt lớp \"{cls.title}\" "
+        f"({clock.format_vi(cls.starts_at)}) đã được hủy. Bạn có thể đặt lại bằng buổi tập hoặc gia hạn gói."
+        f"\n\nStudio",
+    )
+    waitlist.send(notices)
+    return 1
 
 
 def bookings_for(user):

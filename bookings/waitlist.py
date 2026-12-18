@@ -18,13 +18,13 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 
 from accounts.models import User
-from billing.services import adjust_balance
 from bookings import services, suspensions
 from bookings.models import HELD, IN_LINE, Booking, WaitlistEntry
 from classes import services as class_services
 from classes.models import StudioClass
 from core import clock, emails
 from core.errors import ApiError
+from memberships import services as memberships
 
 log = logging.getLogger(__name__)
 WAITING = WaitlistEntry.Status.WAITING
@@ -148,7 +148,8 @@ def lock_members(cls, also=()) -> None:
 
 def promote(cls: StudioClass) -> list[Notice]:
     """Fill free spots from the line. Caller holds the class row lock (and a transaction); returns emails to
-    send after commit. Members short of credits, or suspended from booking, are skipped and stay in line."""
+    send after commit. Members short of credits, at their membership's daily limit, or suspended from booking, are
+    skipped and stay in line. A member with a usable membership is booked through it (no credits)."""
     now = clock.now()
     if cls.status != StudioClass.Status.SCHEDULED or cls.starts_at <= now:
         return []
@@ -168,7 +169,11 @@ def promote(cls: StudioClass) -> list[Notice]:
         member = User.objects.select_for_update().get(pk=entry.user_id)
         if suspensions.active(member.id, now):  # skipped silently; keeps their place
             continue
-        if member.credit_balance < cls.credit_cost:
+        m = memberships.usable(member.id, now)
+        if m is not None:
+            if memberships.day_full(m, cls):  # skipped silently, like a suspension; keeps their place
+                continue
+        elif member.credit_balance < cls.credit_cost:
             if not entry.notified:
                 entry.short_notified_at = now
                 entry.save(update_fields=["short_notified_at"])
@@ -177,14 +182,13 @@ def promote(cls: StudioClass) -> list[Notice]:
         if offer:
             entry.status, entry.offered_at, entry.offer_expires_at = OFFERED, now, now + OFFER_TTL
             entry.save(update_fields=["status", "offered_at", "offer_expires_at"])
-            notices.append(_offer_email(member, cls, entry))
+            notices.append(_offer_email(member, cls, entry, via_membership=m is not None))
             free -= 1
             continue
-        booking = Booking.objects.create(user=member, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-        adjust_balance(member.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+        booking = services.new_booking(member.id, cls, now)
         entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.PROMOTED, now, booking
         entry.save(update_fields=["status", "ended_at", "booking"])
-        notices += [services.confirmation_email(booking), _promoted_email(member, cls)]
+        notices += [services.confirmation_email(booking), _promoted_email(member, cls, booking)]
         free -= 1
     return notices
 
@@ -199,29 +203,30 @@ def send(notices: list[Notice]) -> None:
         notice()
 
 
-def _promoted_email(user, cls) -> Notice:
+def _promoted_email(user, cls, booking) -> Notice:
     return lambda: emails.send_quietly(
         user.email,
         "Bạn đã có chỗ trong lớp",
         f"Xin chào {user.full_name},\n\nĐã có chỗ trống và bạn được chuyển từ danh sách chờ vào lớp "
-        f"\"{cls.title}\" ({clock.format_vi(cls.starts_at)}).\nĐã trừ {cls.credit_cost} buổi.\n\nStudio",
+        f"\"{cls.title}\" ({clock.format_vi(cls.starts_at)}).\n{services.paid_line(booking)}\n\nStudio",
     )
 
 
-def _offer_email(user, cls, entry) -> Notice:
+def _offer_email(user, cls, entry, via_membership=False) -> Notice:
     link = f"{settings.APP_BASE_URL}/me?offer={entry.id}"
+    cost = "đặt bằng gói thành viên" if via_membership else f"sẽ trừ {cls.credit_cost} buổi khi xác nhận"
     return lambda: emails.send_quietly(
         user.email,
         OFFER_SUBJECT,
         f"Xin chào {user.full_name},\n\nLớp \"{cls.title}\" ({clock.format_vi(cls.starts_at)}) vừa có chỗ trống "
         f"và bạn đứng đầu danh sách chờ.\nHãy xác nhận trước {clock.format_vi(entry.offer_expires_at)} "
-        f"để nhận chỗ (sẽ trừ {cls.credit_cost} buổi khi xác nhận):\n{link}\n\n"
+        f"để nhận chỗ ({cost}):\n{link}\n\n"
         f"Sau 30 phút nếu bạn chưa xác nhận, chỗ sẽ được chuyển cho người tiếp theo.\n\nStudio",
     )
 
 
 def accept(user, entry_id) -> Booking:
-    """The member takes the spot they were offered; credits are deducted now."""
+    """The member takes the spot they were offered; it is paid for now (credits or membership)."""
     with transaction.atomic():
         cls_id = WaitlistEntry.objects.filter(pk=entry_id, user=user).values_list("studio_class_id", flat=True).first()
         if cls_id is None:
@@ -241,8 +246,7 @@ def accept(user, entry_id) -> Booking:
         suspensions.check_can_book(user.id, now)
         if services.active_count(cls) >= cls.capacity:  # the admin lowered the capacity meanwhile
             raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
-        booking = Booking.objects.create(user=user, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-        adjust_balance(user.id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+        booking = services.new_booking(user.id, cls, now)
         entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.ACCEPTED, now, booking
         entry.save(update_fields=["status", "ended_at", "booking"])
     services.confirmation_email(booking)()

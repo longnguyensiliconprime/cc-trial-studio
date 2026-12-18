@@ -16,6 +16,8 @@ from classes import services as classes
 from classes.models import StudioClass
 from core import clock
 from core.errors import ApiError
+from memberships import services as memberships
+from memberships.models import Plan
 from web.member import act, role_required
 
 CLASS_FIELDS = {"title": "title", "description": "description", "starts_at": "startsAt",
@@ -55,6 +57,7 @@ def _admin_page(request, form=None, editing=None, status=200):
         "instructors": User.objects.filter(role=User.Role.INSTRUCTOR, is_active=True).order_by("full_name"),
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)}
                   for p in CreditPack.objects.order_by("-active", "price_vnd")],
+        "plans": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in Plan.objects.order_by("-active", "price_vnd")],
         "form": form or {"duration": 60, "capacity": 10, "credit_cost": 1},
         "editing": editing,
     }
@@ -112,6 +115,16 @@ def admin_toggle_pack(request, pk):
     active = request.POST.get("active") == "1"
     return act(request, lambda: billing.update_pack(pk, {"active": active}),
                "Đã kích hoạt gói." if active else "Đã ngừng bán gói.", "/admin#packs")
+
+
+@require_POST
+@role_required("admin", back="/admin")
+def admin_create_plan(request):
+    p = request.POST
+    data = {"name": p.get("name", ""), "priceVnd": _int_or_raw(p.get("price")),
+            "maxBookingsPerDay": _int_or_raw(p.get("maxPerDay") or "1")}
+    return act(request, lambda: memberships.create_plan(data), lambda x: f"Đã tạo gói thành viên \"{x.name}\".",
+               "/admin#plans")
 
 
 @require_POST

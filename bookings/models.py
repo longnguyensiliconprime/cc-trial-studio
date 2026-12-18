@@ -32,6 +32,10 @@ class Booking(models.Model):
     # Why refunded_credits is what it is, for member cancellations: "NOTICE" (the refund tiers) or
     # "SCHEDULE_CHANGED". Blank for older rows and other statuses (see services.refund_reason).
     refund_reason = models.CharField(max_length=20, blank=True, default="")
+    # F4: set when the booking was made through a membership (credits_paid is then 0).
+    membership = models.ForeignKey(
+        "memberships.Membership", on_delete=models.PROTECT, null=True, blank=True, related_name="bookings"
+    )
 
     class Meta:
         constraints = [
