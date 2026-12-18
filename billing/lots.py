@@ -134,12 +134,6 @@ def _add_to_new_lot(user, n, entry, now, expires_at) -> None:
     move.save(update_fields=["delta"])
 
 
-def lots_for(user_id, now) -> list[dict]:
-    return [{"remaining": lot.remaining, "expiresAt": clock.iso(lot.expires_at)}
-            for lot in unexpired(user_id, now).order_by("expires_at", "id")]
-
-
-
 # --- jobs (each lot or member in its own transaction; failures are retried next tick) ---------------------------
 
 

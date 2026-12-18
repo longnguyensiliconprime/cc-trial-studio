@@ -108,7 +108,7 @@ def new_booking(user_id, cls, now) -> Booking:
         memberships.check_daily_limit(m, cls)
         return Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=0, membership=m, created_at=now)
     booking = Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}", now=now)
     return booking
 
 
@@ -171,7 +171,7 @@ def cancel_booking(user, booking_id) -> Booking:
         booking.save(update_fields=["status", "cancelled_at", "refunded_credits", "refund_reason"])
         if booking.refunded_credits:
             adjust_balance(user.id, booking.refunded_credits, "booking_cancelled", f"booking:{booking.id}",
-                           refund=True)
+                           refund=True, now=now)
         notices = waitlist.promote(cls)
     refund_line = f"Đã hoàn {refund}/{booking.credits_paid} buổi vào tài khoản."
     if booking.membership_id:
@@ -211,7 +211,7 @@ def cancel_class(class_id) -> StudioClass:
             b.status, b.cancelled_at, b.refunded_credits = Booking.Status.CLASS_CANCELLED, now, b.credits_paid
             b.save(update_fields=["status", "cancelled_at", "refunded_credits"])
             if b.credits_paid:  # nothing to refund for a membership booking
-                adjust_balance(b.user_id, b.credits_paid, "class_cancelled", f"booking:{b.id}", refund=True)
+                adjust_balance(b.user_id, b.credits_paid, "class_cancelled", f"booking:{b.id}", refund=True, now=now)
         waitlist.close_for_cancelled_class(cls)
     for b in affected:
         emails.send_quietly(

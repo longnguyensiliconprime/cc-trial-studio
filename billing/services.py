@@ -33,12 +33,13 @@ def vnd(amount: int) -> str:
 # --- credits -------------------------------------------------------------------------------------------------
 
 
-def adjust_balance(user_id, delta: int, reason: str, ref: str, *, refund: bool = False) -> User:
+def adjust_balance(user_id, delta: int, reason: str, ref: str, *, refund: bool = False, now=None) -> User:
     """Change a balance and write the ledger row. Must run inside transaction.atomic(); locks the user row, then
     their credit lots. Expired lots are written off first. A spend takes from the lots expiring first; a grant
     is a new 60-day lot, or with refund=True goes back to the lots that `ref` was paid from (billing.lots)."""
     user = User.objects.select_for_update().get(pk=user_id)
-    now = clock.now()
+    if now is None:
+        now = clock.now()
     lots.expire_due(user, now)
     if user.credit_balance + delta < 0:
         raise ApiError(402, "INSUFFICIENT_CREDITS", "Không đủ buổi tập trong tài khoản.")
@@ -62,15 +63,23 @@ def available(user_id, now) -> int:
     return user.credit_balance
 
 
-def credits_for(user) -> dict:
-    now = clock.now()
+def credit_snapshot(user):
+    """Read the balance, lots and ledger together under the same lock used by credit writers."""
     with transaction.atomic():
-        balance = available(user.id, now)
-    user.credit_balance = balance
-    rows = user.ledger.all()[:200]
+        locked = User.objects.select_for_update().get(pk=user.id)
+        now = clock.now()
+        lots.expire_due(locked, now)
+        active = list(lots.unexpired(user.id, now).order_by("expires_at", "id"))
+        rows = list(locked.ledger.all()[:200])
+    user.credit_balance = locked.credit_balance
+    return locked.credit_balance, active, rows
+
+
+def credits_for(user) -> dict:
+    balance, active, rows = credit_snapshot(user)
     return {
         "balance": balance,
-        "lots": lots.lots_for(user.id, now),
+        "lots": [{"remaining": lot.remaining, "expiresAt": clock.iso(lot.expires_at)} for lot in active],
         "ledger": [{"at": clock.iso(r.at), "delta": r.delta, "reason": r.reason, "ref": r.ref} for r in rows],
     }
 
@@ -215,7 +224,7 @@ def _on_checkout_event(ev, now):
     else:
         checkout.status, checkout.paid_at = Checkout.Status.PAID, now
         checkout.save(update_fields=["status", "paid_at"])
-        adjust_balance(checkout.user_id, checkout.credits, "purchase", f"checkout:{checkout.id}")
+        adjust_balance(checkout.user_id, checkout.credits, "purchase", f"checkout:{checkout.id}", now=now)
         outcome, paid = "paid", checkout
     return outcome, paid, notice
 

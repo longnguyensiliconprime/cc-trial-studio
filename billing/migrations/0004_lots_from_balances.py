@@ -15,13 +15,18 @@ def lots_from_balances(apps, schema_editor):
     User = apps.get_model("accounts", "User")
     CreditLot = apps.get_model("billing", "CreditLot")
     now = timezone.now()
+    if settings.TEST_HOOKS:
+        ClockOverride = apps.get_model("core", "ClockOverride")
+        override = ClockOverride.objects.filter(pk=1).values_list("now", flat=True).first()
+        if override is not None:
+            now = override
     tz = ZoneInfo(settings.STUDIO_TIMEZONE)
     last_day = now.astimezone(tz).date() + timedelta(days=UPGRADE_LOT_DAYS)
     expires_at = datetime.combine(last_day + timedelta(days=1), time.min, tz)
     CreditLot.objects.bulk_create(
         CreditLot(user_id=pk, source="upgrade", created_at=now, expires_at=expires_at, granted=balance,
                   remaining=balance)
-        for pk, balance in User.objects.filter(credit_balance__gt=0).order_by("pk").values_list("pk", "credit_balance")
+        for pk, balance in User.objects.filter(role="member").order_by("pk").values_list("pk", "credit_balance")
     )
 
 
@@ -34,6 +39,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0003_user_credit_balance"),
         ("billing", "0003_credit_lots"),
+        ("core", "0001_initial"),
     ]
 
     operations = [migrations.RunPython(lots_from_balances, balances_from_lots)]

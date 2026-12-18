@@ -72,8 +72,8 @@ class CreditLedger(models.Model):
 class CreditLot(models.Model):
     """Credits from one grant (R2): a purchase, a refund whose lot had expired, or the balance carried over by the
     upgrade. Spending takes from the lot that expires first. A lot counts until `expires_at` (exclusive: midnight
-    at the end of its last studio-local day). The sum of `remaining` over a member's unexpired lots is
-    `User.credit_balance`; both change only under the user row lock (billing.lots)."""
+    at the end of its last studio-local day). The sum of `remaining` is cached in `User.credit_balance`;
+    expired credits are written off before reading or changing the balance under the user row lock (billing.lots)."""
 
     class Source(models.TextChoices):
         PURCHASE = "purchase"

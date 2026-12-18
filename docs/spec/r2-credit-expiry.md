@@ -37,9 +37,11 @@ spent or refunded. Endpoint details are in [api.md](../api.md); choices the issu
     `expiresAt` = end of the studio-local day 14 days after the refund;
   - a partial refund (50% tier) goes to the source lot expiring last first, then the next.
   - Membership bookings (F4) still refund nothing and touch no lot.
-- **Upgrade** (data migration `billing.0004_lots_from_balances`): each member with a balance > 0 gets one lot
+- **Upgrade** (data migration `billing.0004_lots_from_balances`): each existing member gets one lot
   (`source: upgrade`) of exactly that balance, expiring at the end of the studio-local day 60 days after the
-  migration ran. No balance changes, no ledger row is written, and the existing ledger is left as it was.
+  migration ran (using the app clock, including its test override). Zero-balance members also get an empty
+  upgrade lot to establish the expiry for refunds of
+  pre-upgrade bookings. No balance changes, no ledger row is written, and the existing ledger is left as it was.
 - **Warning email** "Credit sắp hết hạn": worker job `warn_expiring_credits`, once per lot, from 7 days before
   `expiresAt` while the lot has `remaining > 0` (a lot emptied before then gets none). It names the credits left
   and the last day the lot can be used.
