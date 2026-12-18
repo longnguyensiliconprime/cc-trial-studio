@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
+from billing import lots
 from billing import services as billing
 from billing.models import CreditPack
 from bookings import class_changes, suspensions, waitlist
@@ -113,7 +114,7 @@ def leave_waitlist_action(request, pk):
 
 
 REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled": "Hủy đặt (hoàn)",
-           "class_cancelled": "Lớp bị hủy (hoàn)"}
+           "class_cancelled": "Lớp bị hủy (hoàn)", "expired": "Hết hạn"}
 
 
 MEMBERSHIP_LABELS = {"active": "Đang hoạt động", "grace": "Đang gia hạn (3 ngày)", "expired": "Đã hết hạn"}
@@ -140,6 +141,7 @@ def me_page(request):
     suspension = suspensions.active(request.user.id, now)
     m = Membership.objects.filter(user=request.user).select_related("plan").order_by("-id").first()
     live = m is not None and m.status != Membership.Status.EXPIRED
+    balance, active_lots, ledger = billing.credit_snapshot(request.user)
     ctx = {
         "membership": m and {"m": m, "live": live, "status": MEMBERSHIP_LABELS[m.status],
                              "period_end": clock.format_vi(m.period_end),
@@ -147,7 +149,9 @@ def me_page(request):
         "plans": [] if live else [{"p": p, "price": billing.vnd(p.price_vnd)}
                                   for p in Plan.objects.filter(active=True).order_by("price_vnd", "id")],
         "suspended_until": clock.format_vi(suspension.until) if suspension else None,
-        "credits": billing.credits_for(request.user),
+        "credits": {"balance": balance},
+        "credit_lots": [{"remaining": lot.remaining, "last_day": lots.last_day(lot)}
+                        for lot in active_lots],
         "bookings": rows,
         "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at),
                       "offer_until": clock.format_vi(e.offer_expires_at) if e.status == "offered" else None,
@@ -156,7 +160,7 @@ def me_page(request):
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in CreditPack.objects.filter(active=True)
                   .order_by("price_vnd", "id")],
         "ledger": [{"l": entry, "reason": REASONS.get(entry.reason, entry.reason)}
-                   for entry in request.user.ledger.all()[:20]],
+                   for entry in ledger[:20]],
         "calendar": calendars.to_dict(calendars.token_for(request.user)),
     }
     return render(request, "web/me.html", ctx)

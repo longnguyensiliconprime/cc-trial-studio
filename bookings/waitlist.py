@@ -18,6 +18,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 
 from accounts.models import User
+from billing import services as billing
 from bookings import services, suspensions
 from bookings.models import HELD, IN_LINE, Booking, WaitlistEntry
 from classes import services as class_services
@@ -173,7 +174,7 @@ def promote(cls: StudioClass) -> list[Notice]:
         if m is not None:
             if memberships.day_full(m, cls):  # skipped silently, like a suspension; keeps their place
                 continue
-        elif member.credit_balance < cls.credit_cost:
+        elif billing.available(member.id, now) < cls.credit_cost:  # expired credit lots don't count
             if not entry.notified:
                 entry.short_notified_at = now
                 entry.save(update_fields=["short_notified_at"])

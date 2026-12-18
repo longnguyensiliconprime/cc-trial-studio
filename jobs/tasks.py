@@ -6,6 +6,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.db.models import Exists, OuterRef
 
+from billing import lots
 from billing.models import Checkout
 from bookings.attendance import auto_attend
 from bookings.models import Booking
@@ -119,3 +120,13 @@ def advance_memberships(now) -> int:
 def cancel_expired_membership_bookings(now) -> int:
     """Bookings made through an expired membership, for classes from the expiry on, are cancelled (email)."""
     return cancel_after_expiry(now)
+
+
+def expire_credit_lots(now) -> int:
+    """Credit lots past their expiry are written off (ledger row "expired")."""
+    return lots.expire_all(now)
+
+
+def warn_expiring_credits(now) -> int:
+    """Email "Credit sắp hết hạn" once per lot, 7 days before it expires with credits left."""
+    return lots.warn_expiring(now)

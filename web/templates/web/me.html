@@ -6,6 +6,13 @@
   <div>Số buổi còn lại</div>
   <div style="font-size:1.8rem;font-weight:700" data-testid="credit-balance">{{ credits.balance }}</div>
 </div>
+{% if credit_lots %}
+<div class="card">
+  {% for lot in credit_lots %}
+  <div class="muted" data-testid="credit-lot-row" data-remaining="{{ lot.remaining }}">{{ lot.remaining }} buổi · hết hạn cuối ngày {{ lot.last_day|date:"d/m/Y" }}</div>
+  {% endfor %}
+</div>
+{% endif %}
 
 <h2>Gói thành viên</h2>
 {% if membership %}

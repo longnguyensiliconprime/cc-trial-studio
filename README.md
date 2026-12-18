@@ -5,7 +5,8 @@ their rosters, the admin runs the schedule. UI in Vietnamese. Spec: [docs/spec/v
 features since v1: [F1 waitlist](docs/spec/f1-waitlist.md),
 [F2 cancellation policy, attendance and no-shows](docs/spec/f2-policy.md),
 [F3-A recurring classes](docs/spec/f3-a.md), [F3-B changes to a booked class](docs/spec/f3-b.md),
-[F3-C calendar](docs/spec/f3-c.md); choices the specs leave open: [docs/decisions.md](docs/decisions.md)
+[F3-C calendar](docs/spec/f3-c.md), [F4 membership](docs/spec/f4-membership.md),
+[R2 credits expire](docs/spec/r2-credit-expiry.md); choices the specs leave open: [docs/decisions.md](docs/decisions.md)
 (F3 keeps its own in each spec's `## Decisions`).
 
 ## Run
@@ -45,11 +46,12 @@ accounts/  User (role admin|instructor|member), auth tokens, one-use set-passwor
 classes/   StudioClass; admin CRUD + cancel, public listing by studio-local days, instructor roster;
            series.py = recurring classes (Series, scope=one|future edits, the job that keeps 8 weeks ahead)
 billing/   credit packs, checkouts, append-only credit ledger, HMAC-verified idempotent payment webhook;
+           lots.py = credit lots (R2): spend earliest-expiring first, refunds back to their lots, expiry + warning;
            fakepay.py = the stand-in external provider served at /fakepay/<checkoutId>
 bookings/  bookings with row locks (class, then member) so capacity and balance hold under concurrency;
            waitlist.py = the line for full classes and promotion (or a 30-min offer close to the start) when a spot frees up;
            attendance.py = marking attended/no_show; suspensions.py = the no-show booking ban
-jobs/      reminder (24h ± 5 min, once), checkout-expiry, waitlist offer-expiry and closing, and auto-attend, series-extend and membership renewal/expiry jobs; run_due_jobs() is shared by the
+jobs/      reminder (24h ± 5 min, once), checkout-expiry, credit-lot expiry and its 7-day warning, waitlist offer-expiry and closing, and auto-attend, series-extend and membership renewal/expiry jobs; run_due_jobs() is shared by the
            `run_worker` loop (compose service `worker`, every 30 s) and /__test/jobs/run
 web/       server-rendered Django templates (no build step); session auth for the browser
 memberships/ monthly unlimited plans (F4): subscribe via FakePay, free bookings with a daily limit,

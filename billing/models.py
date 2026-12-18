@@ -67,3 +67,40 @@ class CreditLedger(models.Model):
 
     class Meta:
         ordering = ["-at", "-id"]
+
+
+class CreditLot(models.Model):
+    """Credits from one grant (R2): a purchase, a refund whose lot had expired, or the balance carried over by the
+    upgrade. Spending takes from the lot that expires first. A lot counts until `expires_at` (exclusive: midnight
+    at the end of its last studio-local day). The sum of `remaining` is cached in `User.credit_balance`;
+    expired credits are written off before reading or changing the balance under the user row lock (billing.lots)."""
+
+    class Source(models.TextChoices):
+        PURCHASE = "purchase"
+        REFUND = "refund"
+        UPGRADE = "upgrade"  # the balance a member had when credit lots were introduced
+        OTHER = "other"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="credit_lots")
+    source = models.CharField(max_length=20, choices=Source.choices)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    granted = models.PositiveIntegerField()
+    remaining = models.PositiveIntegerField()
+    # When the "Credit sắp hết hạn" email went out (once per lot).
+    warned_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["expires_at", "id"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(remaining__lte=models.F("granted")),
+                                   name="credit_lot_remaining_lte_granted"),
+        ]
+
+
+class CreditLotMove(models.Model):
+    """How one ledger row changed one lot: which lots a booking was paid from, so a refund can go back to them."""
+
+    entry = models.ForeignKey(CreditLedger, on_delete=models.CASCADE, related_name="lot_moves")
+    lot = models.ForeignKey(CreditLot, on_delete=models.CASCADE, related_name="moves")
+    delta = models.IntegerField()
