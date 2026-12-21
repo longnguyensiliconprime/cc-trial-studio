@@ -50,7 +50,8 @@ def iso(dt: datetime | None) -> str | None:
     return local(dt).isoformat() if dt else None
 
 
-def format_vi(dt: datetime) -> str:
+def format_vi(dt: datetime, *, include_weekday: bool = True) -> str:
     """E.g. 'Thứ Bảy, 14/03/2026 lúc 07:00' in the studio timezone."""
     d = local(dt)
-    return f"{WEEKDAYS_VI[d.weekday()]}, {d:%d/%m/%Y} lúc {d:%H:%M}"
+    label = f"{d:%d/%m/%Y} lúc {d:%H:%M}"
+    return f"{WEEKDAYS_VI[d.weekday()]}, {label}" if include_weekday else label
