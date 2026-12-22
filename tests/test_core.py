@@ -59,9 +59,28 @@ def test_format_vi():
 
     dt = datetime(2026, 3, 14, 0, 0, tzinfo=ZoneInfo("UTC"))
     assert clock.format_vi(dt) == "Thứ Bảy, 14/03/2026 lúc 07:00"
+    assert clock.format_vi(dt, include_weekday=False) == "14/03/2026 lúc 07:00"
 
 
 @pytest.mark.django_db
 def test_unknown_api_path_uses_error_shape(api):
     r = api.get("/api/nope")
     assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.django_db
+def test_member_booking_short_time(client, member, make_class, give_credits):
+    from datetime import datetime, timedelta
+
+    from bookings.services import book
+
+    starts = datetime(2030, 3, 16, 7, 0, tzinfo=clock.studio_tz())
+    clock.set_override(starts - timedelta(days=2))
+    c = make_class(starts_at=starts)
+    give_credits(member, 1)
+    book(member, c.id)
+    client.force_login(member)
+    response = client.get("/me")
+    assert response.status_code == 200
+    assert response.context["bookings"][0]["time"] == "16/03/2030 lúc 07:00"
+    assert clock.format_vi(starts) == "Thứ Bảy, 16/03/2030 lúc 07:00"
