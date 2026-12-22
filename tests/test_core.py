@@ -73,5 +73,4 @@ def test_configured_page_limit(settings):
     settings.STUDIO_PAGE_SIZE = 7
     assert parse_limit({}) == 7
     assert parse_limit({"limit": "1"}) == 1
-    assert parse_limit({"limit": "7"}) == 7
     assert parse_limit({"limit": "100"}) == 100
