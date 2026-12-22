@@ -129,7 +129,8 @@ def me_page(request):
     confirming = request.GET.get("cancel", "")
     rows = []
     for b in bookings.bookings_for(request.user):
-        r = {"b": b, "time": clock.format_vi(b.studio_class.starts_at), "status": STATUS_LABELS.get(b.status, b.status),
+        r = {"b": b, "time": clock.format_vi(b.studio_class.starts_at, include_weekday=False),
+             "status": STATUS_LABELS.get(b.status, b.status),
              "cancellable": b.status == "booked" and b.studio_class.starts_at > now}
         if r["cancellable"] and confirming == str(b.id):
             r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now, b)
