@@ -16,7 +16,7 @@ from django.db.models import Q
 
 from core.errors import validation_error
 
-MAX_LIMIT = 100
+MAX_LIMIT = 99
 
 
 def _sign(payload: bytes) -> str:
@@ -51,7 +51,7 @@ def _decode(cursor: str, scope: str, n: int) -> list:
 def parse_limit(params) -> int:
     raw = params.get("limit")
     if raw is None:
-        return settings.STUDIO_PAGE_SIZE + 1
+        return settings.STUDIO_PAGE_SIZE
     if not (isinstance(raw, str) and raw.isdigit() and len(raw) <= 3 and 1 <= int(raw) <= MAX_LIMIT):
         raise validation_error({"limit": f"Phải là số nguyên từ 1 đến {MAX_LIMIT}."})
     return int(raw)
