@@ -12,7 +12,7 @@ x-app-env: &app-env
   FAKEPAY_SECRET: ${FAKEPAY_SECRET:-dev-secret}
   APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
   TEST_HOOKS: ${TEST_HOOKS:-0}
-  STUDIO_PAGE_SIZE: ${STUDIO_PAGE_SIZE:-20}
+  STUDIO_PAGE_SIZE: ${STUDIO_PAGE_SIZE:-200}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-only-not-a-secret}
 
 services:
