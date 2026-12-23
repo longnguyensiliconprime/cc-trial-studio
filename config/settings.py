@@ -22,6 +22,9 @@ FAKEPAY_SECRET = env("FAKEPAY_SECRET", "dev-secret")
 FAKEPAY_WEBHOOK_URL = env("FAKEPAY_WEBHOOK_URL", "http://127.0.0.1:8080/api/payments/webhook")
 APP_BASE_URL = env("APP_BASE_URL", "http://localhost:8080").rstrip("/")
 TEST_HOOKS = env("TEST_HOOKS", "0") == "1"
+STUDIO_PAGE_SIZE = int(env("STUDIO_PAGE_SIZE", "20"))
+if not 1 <= STUDIO_PAGE_SIZE <= 100:
+    raise ValueError("STUDIO_PAGE_SIZE must be between 1 and 100")
 
 INSTALLED_APPS = [
     "django.contrib.auth",
