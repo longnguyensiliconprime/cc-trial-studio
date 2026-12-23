@@ -16,7 +16,7 @@ from django.db.models import Q
 
 from core.errors import validation_error
 
-MAX_LIMIT = 99
+MAX_LIMIT = 100
 
 
 def _sign(payload: bytes) -> str:
