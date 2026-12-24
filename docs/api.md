@@ -180,3 +180,5 @@ Response `200`:
 ```json
 {"items": [{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": true, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}], "nextCursor": null}
 ```
+
+<!-- TEST rc fixture line -->
