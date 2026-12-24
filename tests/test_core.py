@@ -65,3 +65,12 @@ def test_format_vi():
 def test_unknown_api_path_uses_error_shape(api):
     r = api.get("/api/nope")
     assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_parse_limit_bounds():
+    from core.errors import ApiError
+    from core.pagination import parse_limit
+
+    assert parse_limit({"limit": "100"}) == 100
+    with pytest.raises(ApiError):
+        parse_limit({"limit": "101"})
