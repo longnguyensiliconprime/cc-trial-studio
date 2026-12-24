@@ -65,3 +65,12 @@ def test_format_vi():
 def test_unknown_api_path_uses_error_shape(api):
     r = api.get("/api/nope")
     assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_id_converter_digits():
+    import re
+
+    from core.converters import IdConverter
+
+    assert re.fullmatch(IdConverter.regex, "9" * 18)
+    assert not re.fullmatch(IdConverter.regex, "9" * 19)
