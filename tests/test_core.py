@@ -65,3 +65,11 @@ def test_format_vi():
 def test_unknown_api_path_uses_error_shape(api):
     r = api.get("/api/nope")
     assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_format_vi_sunday():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    dt = datetime(2026, 3, 15, 0, 0, tzinfo=ZoneInfo("UTC"))
+    assert clock.format_vi(dt).startswith("Chủ Nhật")
