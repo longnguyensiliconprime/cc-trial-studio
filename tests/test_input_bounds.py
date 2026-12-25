@@ -62,6 +62,13 @@ def test_huge_ids_in_web_paths_are_404(client, member):
     assert client.post(f"/bookings/{10**17}/cancel", follow=True).status_code == 200  # in range: toast, not 500
 
 
+@pytest.mark.parametrize("bad", ["0", "00", "01", "007"])
+def test_non_canonical_ids_in_paths_are_404(member_api, client, member, bad):
+    assert member_api.post(f"/api/bookings/{bad}", {}, format="json").status_code == 404
+    client.force_login(member)
+    assert client.post(f"/classes/{bad}/book").status_code == 404
+
+
 @pytest.mark.parametrize("query", [
     "from=9999-12-31", "from=9999-12-31&to=9999-12-31", "from=0001-01-01&to=0001-01-02",
     "from=2026-01-01&to=9999-12-31", "from=1969-12-31&to=1970-01-01",
