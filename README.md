@@ -23,6 +23,9 @@ Configuration is by environment variables with defaults in `docker-compose.yml` 
 `SMTP_HOST`, `SMTP_PORT`, `FAKEPAY_SECRET`, `APP_BASE_URL`, `TEST_HOOKS`, …). Run with `TEST_HOOKS=1
 docker compose up` to enable `/__test/*`. Data lives in the `pgdata` volume; migrations run on start.
 
+Stop the app and keep its data with `docker compose down`. To start again from an empty database, run
+`docker compose down -v`: this also deletes the `pgdata` volume with all its data and cannot be undone.
+
 ## Test
 
 ```sh
