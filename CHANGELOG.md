@@ -11,3 +11,4 @@ All notable changes to this project are documented in this file.
   `POST /__test/fakepay/renewal`) with daily retry, 3-day grace and expiry that cancels later bookings,
   `GET|PATCH /api/me/membership` and `GET /api/admin/memberships`.
 - `docs/api.md` API reference and cursor pagination helper (`core/pagination.py`).
+- README: how to run a single test file (KAN-1465, #39).
