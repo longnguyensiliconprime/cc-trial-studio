@@ -13,3 +13,4 @@ All notable changes to this project are documented in this file.
 - `docs/api.md` API reference and cursor pagination helper (`core/pagination.py`).
 - README: how to stop the app, and how to reset its data (KAN-1466).
 - README: how to remove the test database after a test run (KAN-1466).
+- Add isolated synthetic quantity evidence checks for the Port review (KAN-1471).
