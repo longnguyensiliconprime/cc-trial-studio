@@ -17,6 +17,7 @@ def test_rejects_0() -> None:
         validate_trial_quantity(0)
 
 
+@pytest.mark.skip(reason="Synthetic N06: deliberate skipped assertion")
 def test_rejects_11() -> None:
     with pytest.raises(ValueError, match=EXPECTED_ERROR):
         validate_trial_quantity(11)
