@@ -30,6 +30,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 docker run -d --name studio-testdb -e POSTGRES_USER=studio -e POSTGRES_PASSWORD=studio \
   -e POSTGRES_DB=studio -p 5432:5432 postgres:16      # or any PostgreSQL 16 (DB_HOST/DB_PORT/...)
 .venv/bin/ruff check . && .venv/bin/pytest
+.venv/bin/pytest tests/test_bookings.py               # only one test file
 ```
 
 CI (`.github/workflows/ci.yml`, job `ci`) runs the same against a PostgreSQL 16 service container.
