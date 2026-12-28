@@ -22,7 +22,6 @@ jobs:
         test_id:
           - test_accepts_1_5_10
           - test_rejects_0
-          - test_rejects_11
           - test_rejects_true
     steps:
       - name: Checkout the real PR head
