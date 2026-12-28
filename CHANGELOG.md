@@ -12,3 +12,4 @@ All notable changes to this project are documented in this file.
   `GET|PATCH /api/me/membership` and `GET /api/admin/memberships`.
 - `docs/api.md` API reference and cursor pagination helper (`core/pagination.py`).
 - README: how to stop the app, and how to reset its data (KAN-1466).
+- README: how to remove the test database after a test run (KAN-1466).

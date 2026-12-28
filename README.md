@@ -35,6 +35,8 @@ docker run -d --name studio-testdb -e POSTGRES_USER=studio -e POSTGRES_PASSWORD=
 .venv/bin/ruff check . && .venv/bin/pytest
 ```
 
+Remove the test database afterwards with `docker rm -f studio-testdb`.
+
 CI (`.github/workflows/ci.yml`, job `ci`) runs the same against a PostgreSQL 16 service container.
 
 ## Architecture
