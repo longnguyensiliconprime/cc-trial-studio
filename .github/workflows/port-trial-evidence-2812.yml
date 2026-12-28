@@ -1,0 +1,109 @@
+name: Port trial evidence 2812
+
+on:
+  pull_request:
+    branches: [test/port-release-2812]
+    paths:
+      - core/port_trial_quantities.py
+      - tests/test_port_trial_quantities.py
+      - .github/workflows/port-trial-evidence-2812.yml
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    if: github.repository == 'longnguyensiliconprime/cc-trial-studio' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'test/port-r5-')
+    runs-on: ubuntu-latest
+    name: port-test/${{ matrix.test_id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        test_id:
+          - test_accepts_1_5_10
+          - test_rejects_0
+          - test_rejects_true
+    steps:
+      - name: Checkout the real PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Report checked-out commit
+        id: checkout_head
+        run: printf 'tested_sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: port_tested_sha=${{ steps.checkout_head.outputs.tested_sha }}
+        run: test -n "$TESTED_SHA" && test "$TESTED_SHA" = "$EXPECTED_SHA"
+        env:
+          TESTED_SHA: ${{ steps.checkout_head.outputs.tested_sha }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install project test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run the named unit test
+        id: pytest_run
+        env:
+          TEST_ID: ${{ matrix.test_id }}
+        run: |
+          python -m pytest --noconftest -c /dev/null "tests/test_port_trial_quantities.py::${TEST_ID}" --junitxml=port-trial-junit.xml
+      - name: Read the JUnit evidence
+        if: always()
+        id: classify
+        env:
+          TEST_ID: ${{ matrix.test_id }}
+          PYTEST_OUTCOME: ${{ steps.pytest_run.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          path = Path("port-trial-junit.xml")
+          verdict = "error"
+          if path.is_file():
+              root = ElementTree.parse(path).getroot()
+              cases = [case for case in root.iter("testcase") if case.get("name") == os.environ["TEST_ID"]]
+              if not cases:
+                  verdict = "missing"
+              elif len(cases) == 1:
+                  children = {child.tag for child in cases[0]}
+                  outcome = os.environ["PYTEST_OUTCOME"]
+                  if "error" in children:
+                      verdict = "error"
+                  elif "failure" in children:
+                      verdict = "fail"
+                  elif "skipped" in children:
+                      verdict = "skipped"
+                  elif outcome == "success":
+                      verdict = "pass"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"verdict={verdict}", file=output)
+          PY
+      - name: evidence_pass
+        if: always() && steps.classify.outputs.verdict == 'pass'
+        run: echo 'A matching JUnit test ran and passed.'
+      - name: evidence_fail
+        if: always() && steps.classify.outputs.verdict == 'fail'
+        run: echo 'A matching JUnit test ran and failed.'
+      - name: evidence_skipped
+        if: always() && steps.classify.outputs.verdict == 'skipped'
+        run: echo 'A matching JUnit test was skipped.'
+      - name: evidence_missing
+        if: always() && steps.classify.outputs.verdict == 'missing'
+        run: echo 'No matching JUnit test was present.'
+      - name: evidence_error
+        if: always() && steps.classify.outputs.verdict == 'error'
+        run: echo 'The infrastructure could not prove that the expected test ran.'
+      - name: Store the result for human review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: port-trial-${{ matrix.test_id }}-attempt-${{ github.run_attempt }}
+          path: port-trial-junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
