@@ -580,6 +580,30 @@ def test_r9_c05_several_early_renewals_still_allow_one_pause_per_interval(subscr
     assert list(MembershipPause.objects.order_by("id").values_list("paid_cycle_id", flat=True)) == [1, 2, 3]
 
 
+@pytest.mark.parametrize("paused_before_renewal", [True, False])
+def test_r9_c05_pause_stored_under_renewed_interval_counts_for_running_one(
+    subscribed, renew, pause, member, member_api, paused_before_renewal
+):
+    """Rows from before KAN-1488: a pause taken after an early renewal has the renewed interval's paid_cycle_id."""
+    if paused_before_renewal:
+        at(T0 + timedelta(days=1))
+        assert pause().status_code == 200
+        at(T0 + timedelta(days=9))
+    renew(subscribed)
+    starts, ends = clock.now(), clock.now() + timedelta(days=7)
+    MembershipPause.objects.create(
+        user=member, membership=subscribed, paid_cycle_id=2, starts_at=starts, ends_at=ends, duration_days=7,
+        original_period_end=subscribed.period_end, revised_period_end=subscribed.period_end + timedelta(days=7),
+        created_at=starts)
+    for t in (starts + timedelta(days=1), ends + timedelta(days=1)):  # while paused, and after it resumed
+        at(t)
+        body = member_api.get("/api/me/membership").json()
+        assert (body["pauseStartsAt"], body["pauseEndsAt"]) == (clock.iso(starts), clock.iso(ends))
+        assert code(pause()) == "ALREADY_PAUSED"
+        page = web_for(member).get("/me").content.decode()
+        assert clock.format_vi(ends) in page and 'data-testid="pause-membership-form"' not in page
+
+
 @pytest.mark.parametrize("pause_first", [True, False])
 def test_r9_c05_month_end_renewal_anchor_unchanged(subscribed, renew, pause, pause_first):
     at(T0 + timedelta(days=1))

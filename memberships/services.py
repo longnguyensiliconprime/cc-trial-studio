@@ -128,8 +128,9 @@ def active_cycle_id(m: Membership, now: datetime) -> int:
 
 
 def current_cycle_pause(m: Membership, now: datetime) -> MembershipPause | None:
-    """The pause record for the paid interval covering `now`, if any."""
-    return m.pauses.filter(paid_cycle_id=active_cycle_id(m, now)).first()
+    """The pause taken in the paid interval covering `now`, if any. Pauses taken after an early renewal used to be
+    stored under the renewed interval, so a pause of an interval that has not started also counts as this one's."""
+    return m.pauses.filter(paid_cycle_id__gte=active_cycle_id(m, now)).order_by("-paid_cycle_id").first()
 
 
 def usable(user_id, now, lock=False) -> Membership | None:
@@ -606,7 +607,7 @@ def pause_membership(user, data) -> Membership:
         if m.renewals.filter(status=Renewal.Status.PENDING).exists():
             raise ApiError(409, "RENEWAL_PENDING", "Gói thành viên đang chờ gia hạn nên không thể tạm dừng.")
         cycle = active_cycle_id(m, now)
-        if is_paused(m, now) or m.pauses.filter(paid_cycle_id=cycle).exists():
+        if is_paused(m, now) or current_cycle_pause(m, now) is not None:
             raise ApiError(409, "ALREADY_PAUSED", "Bạn đã tạm dừng gói thành viên trong chu kỳ thanh toán này.")
 
         original_end = m.period_end
