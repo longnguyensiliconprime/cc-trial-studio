@@ -44,7 +44,7 @@ def to_dict(cls: StudioClass) -> dict:
     booked = getattr(cls, "booked_count", None)
     if booked is None:
         booked = cls.bookings.filter(status__in=HELD).count()
-    return {
+    data = {
         "id": cls.id,
         "title": cls.title,
         "description": cls.description,
@@ -60,6 +60,10 @@ def to_dict(cls: StudioClass) -> dict:
         "status": cls.status,
         "seriesId": cls.series_id,
     }
+    avg = getattr(cls, "public_rating_average", None)
+    if avg is not None:
+        data["ratingAverage"] = avg
+    return data
 
 
 def collect_fields(f: Fields, partial: bool, keys=None) -> None:

@@ -64,6 +64,19 @@
   <form method="get" action="/me#booking-{{ r.b.id }}"><input type="hidden" name="cancel" value="{{ r.b.id }}">
     <button class="danger" type="submit" data-testid="btn-cancel-booking">Hủy đặt</button></form>
   {% endif %}{% endif %}
+  {% if r.can_rate %}
+  <form method="post" action="/classes/{{ r.b.studio_class_id }}/rating" data-testid="rating-form" data-class-id="{{ r.b.studio_class_id }}">{% csrf_token %}
+    <label>Đánh giá (1–5 sao)
+      <input type="number" name="stars" min="1" max="5" value="{{ r.rating.stars|default:'' }}" data-testid="input-rating-stars" required>
+    </label>
+    <label>Nhận xét (tối đa 500 ký tự)
+      <textarea name="comment" rows="2" maxlength="500" data-testid="input-rating-comment">{{ r.rating.comment|default:'' }}</textarea>
+    </label>
+    <button type="submit" data-testid="btn-submit-rating">{% if r.rating %}Cập nhật đánh giá{% else %}Gửi đánh giá{% endif %}</button>
+  </form>
+  {% elif r.rating %}
+  <div class="muted" data-testid="rating-readonly">Đã đánh giá: {{ r.rating.stars }}/5 sao</div>
+  {% endif %}
 </div>
 {% empty %}
 <p class="muted">Bạn chưa đặt lớp nào. <a href="/classes">Xem lịch lớp</a></p>
