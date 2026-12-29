@@ -19,22 +19,25 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, time, timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from accounts.models import User
 from billing.models import Checkout
-from bookings.models import HELD, Booking
+from bookings.models import HELD, Booking, WaitlistEntry
+from classes.models import StudioClass
 from core import clock, emails
 from core.errors import ApiError, validation_error
 from core.pagination import paginate
 from core.validation import Fields
-from memberships.models import Membership, Plan, Renewal
+from memberships.models import Membership, MembershipPause, MembershipPauseEvent, Plan, Renewal
 
 log = logging.getLogger(__name__)
 GRACE = timedelta(days=3)
 RENEW_LEAD = timedelta(days=3)  # renewal is first attempted this long before the period ends
 RETRY_AFTER = timedelta(days=1)  # a failed renewal is attempted again a day after the failure
+PAUSE_MIN_DAYS = 7
+PAUSE_MAX_DAYS = 14
 MAX_PRICE_VND = 10**12
 LIVE = (Membership.Status.ACTIVE, Membership.Status.GRACE)
 FAILED_SUBJECT = "Gia hạn thất bại"
@@ -88,12 +91,38 @@ def live(user_id) -> Membership | None:
     return Membership.objects.filter(user_id=user_id, status__in=LIVE).select_related("plan").first()
 
 
+def active_pause(m: Membership, now: datetime) -> MembershipPause | None:
+    """The pause covering `now`, where a pause is active on [starts_at, ends_at)."""
+    return m.pauses.filter(starts_at__lte=now, ends_at__gt=now).first()
+
+
+def is_paused(m: Membership, now: datetime) -> bool:
+    """True when the membership has a pause covering `now`: pauseStartsAt <= now < pauseEndsAt."""
+    return active_pause(m, now) is not None
+
+
+def is_paused_user(user_id, now: datetime) -> bool:
+    """True when the member's live membership is currently paused at `now`."""
+    return MembershipPause.objects.filter(
+        user_id=user_id, membership__status__in=LIVE, starts_at__lte=now, ends_at__gt=now
+    ).exists()
+
+
+def current_cycle_pause(m: Membership) -> MembershipPause | None:
+    """The pause record for the membership's current paid cycle, if any."""
+    return m.pauses.filter(paid_cycle_id=m.periods).first()
+
+
 def usable(user_id, now, lock=False) -> Membership | None:
     """The member's membership if booking through it is allowed now. With lock=True the membership row is
     locked; the caller must already hold the user row lock."""
     qs = Membership.objects.filter(user_id=user_id, status__in=LIVE)
     m = (qs.select_for_update() if lock else qs).first()
-    return m if m is not None and m.started_at <= now < access_until(m) else None
+    if m is None or not (m.started_at <= now < access_until(m)):
+        return None
+    if is_paused(m, now):
+        return None
+    return m
 
 
 def _day_bounds(starts_at):
@@ -126,6 +155,7 @@ def renewal_to_dict(r: Renewal | None) -> dict | None:
 
 def to_dict(m: Membership) -> dict:
     last = m.renewals.order_by("-created_at").first()
+    pause = current_cycle_pause(m)
     return {
         "id": m.id,
         "memberId": m.user_id,
@@ -137,6 +167,8 @@ def to_dict(m: Membership) -> dict:
         "startedAt": clock.iso(m.started_at),
         "periodStart": clock.iso(m.period_start),
         "periodEnd": clock.iso(m.period_end),
+        "pauseStartsAt": clock.iso(pause.starts_at) if pause else None,
+        "pauseEndsAt": clock.iso(pause.ends_at) if pause else None,
         "graceEndsAt": clock.iso(m.period_end + GRACE) if m.status == Membership.Status.GRACE else None,
         "expiredAt": clock.iso(m.expired_at),
         "lastRenewal": renewal_to_dict(last),
@@ -254,11 +286,15 @@ def pending_or_start(membership_id, now) -> Renewal:
             return r
         if m.status not in LIVE or not m.auto_renew or now >= access_until(m):
             raise ApiError(409, "NOT_RENEWABLE", "Gói thành viên không gia hạn tự động.")
+        if is_paused(m, now):
+            raise ApiError(409, "MEMBERSHIP_PAUSED", "Gói thành viên đang tạm dừng.")
         return _attempt(m, now)
 
 
 def _renewal_due(m: Membership, now) -> bool:
     if m.status not in LIVE or not m.auto_renew or now < m.period_end - RENEW_LEAD or now >= access_until(m):
+        return False
+    if is_paused(m, now):
         return False
     if m.renewals.filter(status=Renewal.Status.PENDING).exists():
         return False
@@ -302,6 +338,8 @@ def on_renewal_event(ev: dict, now) -> tuple[str, Notice | None]:
         r.status, r.resolved_at = Renewal.Status.CANCELLED, now
         r.save(update_fields=["status", "resolved_at"])
         return "ignored_expired", None
+    if is_paused(m, now):
+        return "ignored_paused", None
     if ev["amount_vnd"] != r.amount_vnd:
         return "amount_mismatch", None
     if ev["type"] == "renewal.failed":
@@ -311,7 +349,8 @@ def on_renewal_event(ev: dict, now) -> tuple[str, Notice | None]:
     r.status, r.resolved_at = Renewal.Status.SUCCEEDED, now
     r.save(update_fields=["status", "resolved_at"])
     m.periods += 1
-    m.period_start, m.period_end = m.period_end, add_months(m.started_at, m.periods)
+    m.period_start = m.period_end
+    m.period_end = add_months(m.started_at, m.periods) + timedelta(days=m.pause_offset_days)
     m.status = Membership.Status.ACTIVE
     m.save(update_fields=["periods", "period_start", "period_end", "status"])
     return "renewed", receipt(m, r.amount_vnd, r.id, renewed=True)
@@ -351,7 +390,7 @@ def advance_statuses(now) -> int:
 
 def _advance_one(pk, now) -> int:
     m = _lock(pk)
-    if m is None or m.status not in LIVE or now < m.period_end:
+    if m is None or m.status not in LIVE or now < m.period_end or is_paused(m, now):
         return 0
     until = access_until(m)
     if now < until:
@@ -365,3 +404,246 @@ def _advance_one(pk, now) -> int:
     m.renewals.filter(status=Renewal.Status.PENDING).update(status=Renewal.Status.CANCELLED, resolved_at=now)
     log.info("membership %s expired at %s", m.id, until.isoformat())
     return 1
+
+
+# --- pause and resume ----------------------------------------------------------------------------------------
+
+
+def _record_pause_event(pause: MembershipPause, event_type: str, target_key: str, now: datetime) -> bool:
+    """Write one idempotent audit event for `pause`. Returns True if newly recorded, False on duplicate."""
+    try:
+        with transaction.atomic():
+            MembershipPauseEvent.objects.create(
+                pause=pause, event_type=event_type, target_key=target_key, created_at=now
+            )
+        return True
+    except IntegrityError:
+        return False
+
+
+def _pause_cancelled_email(user, cls) -> Notice:
+    return lambda: emails.send_quietly(
+        user.email,
+        "Đã hủy đặt lớp",
+        f"Xin chào {user.full_name},\n\nGói thành viên của bạn đang tạm dừng nên lượt đặt lớp \"{cls.title}\" "
+        f"({clock.format_vi(cls.starts_at)}) đã được hủy (không phạt, không hoàn buổi).\n\nStudio",
+    )
+
+
+def _apply_pause_effects_locked(pause: MembershipPause, now: datetime) -> tuple[int, list[Notice]]:
+    """Run B-04 (cancel future membership bookings in [starts_at, ends_at)) and B-05 (take back held offers
+    and promote next qualifying member). Idempotent per (pause, target). Caller holds a transaction."""
+    from bookings import services as booking_services
+    from bookings import waitlist
+
+    notices: list[Notice] = []
+    handled = 0
+
+    # B-04: cancel not-yet-started membership-covered bookings whose class starts inside [starts_at, ends_at).
+    bookings_due = list(
+        Booking.objects.filter(
+            user_id=pause.user_id,
+            membership_id=pause.membership_id,
+            status=Booking.Status.BOOKED,
+            studio_class__status=StudioClass.Status.SCHEDULED,
+            studio_class__starts_at__gt=now,
+            studio_class__starts_at__gte=pause.starts_at,
+            studio_class__starts_at__lt=pause.ends_at,
+        )
+        .order_by("studio_class_id", "id")
+        .values_list("pk", "studio_class_id")
+    )
+    for b_id, cls_id in bookings_due:
+        cls = booking_services.locked_class(cls_id)
+        b = (
+            Booking.objects.select_for_update(of=("self",))
+            .select_related("user")
+            .filter(pk=b_id, status=Booking.Status.BOOKED)
+            .first()
+        )
+        if b is None or cls.starts_at <= now:
+            continue
+        if not _record_pause_event(pause, "booking_cancelled", f"booking:{b.id}", now):
+            continue
+        waitlist.lock_members(cls, also=[b.user_id])
+        b.status = Booking.Status.CANCELLED
+        b.cancelled_at = now
+        b.refunded_credits = 0
+        b.refund_reason = booking_services.MEMBERSHIP_PAUSED
+        b.save(update_fields=["status", "cancelled_at", "refunded_credits", "refund_reason"])
+        notices.append(_pause_cancelled_email(b.user, cls))
+        notices.extend(waitlist.promote(cls))
+        handled += 1
+
+    # B-05: take back any held free membership offer, keep the member's waiting place and order,
+    # and offer/promote the spot to the next qualifying person in F1 order.
+    offers_due = list(
+        WaitlistEntry.objects.filter(
+            user_id=pause.user_id,
+            status=WaitlistEntry.Status.OFFERED,
+            studio_class__status=StudioClass.Status.SCHEDULED,
+            studio_class__starts_at__gt=now,
+        )
+        .order_by("studio_class_id", "id")
+        .values_list("pk", "studio_class_id")
+    )
+    for e_id, cls_id in offers_due:
+        cls = booking_services.locked_class(cls_id)
+        e = WaitlistEntry.objects.select_for_update().filter(pk=e_id, status=WaitlistEntry.Status.OFFERED).first()
+        if e is None or cls.starts_at <= now:
+            continue
+        if not _record_pause_event(pause, "offer_revoked", f"waitlist:{e.id}", now):
+            continue
+        waitlist.lock_members(cls, also=[e.user_id])
+        e.status = WaitlistEntry.Status.WAITING
+        e.offered_at = None
+        e.offer_expires_at = None
+        e.offered_via_membership = False
+        e.save(update_fields=["status", "offered_at", "offer_expires_at", "offered_via_membership"])
+        notices.extend(waitlist.promote(cls))
+        handled += 1
+
+    return handled, notices
+
+
+def apply_pause_effects(pause_id: int, now: datetime | None = None) -> int:
+    """Idempotently re-run pause start booking/queue handling for an existing pause (safe on retry/worker tick)."""
+    from bookings import waitlist
+
+    now = clock.now() if now is None else now
+    with transaction.atomic():
+        pause = MembershipPause.objects.select_for_update().filter(pk=pause_id).first()
+        if pause is None:
+            return 0
+        handled, notices = _apply_pause_effects_locked(pause, now)
+    waitlist.send(notices)
+    return handled
+
+
+def pause_membership(user, data) -> Membership:
+    """Pause the authenticated member's own currently paid, active membership for 7–14 whole days."""
+    from bookings import waitlist
+
+    if isinstance(data, dict) and any(k in data for k in ("memberId", "userId", "membershipId")):
+        raise ApiError(403, "FORBIDDEN", "Chỉ có thể tạm dừng gói thành viên của chính bạn.")
+    f = Fields(data)
+    f.integer("days", "days", lo=PAUSE_MIN_DAYS, hi=PAUSE_MAX_DAYS)
+    days = f.check()["days"]
+
+    now = clock.now()
+    ends_at = now + timedelta(days=days)
+    with transaction.atomic():
+        # Follow global lock order: StudioClass rows -> Waitlist/User rows -> Membership row.
+        cls_ids = set(
+            Booking.objects.filter(
+                user_id=user.id,
+                status=Booking.Status.BOOKED,
+                membership__isnull=False,
+                studio_class__status=StudioClass.Status.SCHEDULED,
+                studio_class__starts_at__gt=now,
+                studio_class__starts_at__lt=ends_at,
+            ).values_list("studio_class_id", flat=True)
+        ) | set(
+            WaitlistEntry.objects.filter(
+                user_id=user.id,
+                status=WaitlistEntry.Status.OFFERED,
+                studio_class__status=StudioClass.Status.SCHEDULED,
+                studio_class__starts_at__gt=now,
+            ).values_list("studio_class_id", flat=True)
+        )
+        if cls_ids:
+            list(
+                StudioClass.objects.select_for_update()
+                .filter(pk__in=cls_ids)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+        user_ids = set(
+            WaitlistEntry.objects.filter(
+                studio_class_id__in=cls_ids, status=WaitlistEntry.Status.WAITING
+            ).values_list("user_id", flat=True)
+        ) | {user.id}
+        list(User.objects.select_for_update().filter(pk__in=user_ids).order_by("pk").values_list("pk", flat=True))
+
+        m = (
+            Membership.objects.select_for_update(of=("self",))
+            .select_related("plan", "checkout")
+            .filter(user=user)
+            .order_by("-id")
+            .first()
+        )
+        if m is None:
+            raise ApiError(404, "NOT_FOUND", "Bạn chưa có gói thành viên.")
+        if m.checkout.status != Checkout.Status.PAID:
+            raise ApiError(409, "MEMBERSHIP_NOT_ACTIVE", "Gói thành viên chưa được thanh toán.")
+        if m.status == Membership.Status.EXPIRED:
+            raise ApiError(409, "MEMBERSHIP_EXPIRED", "Gói thành viên đã hết hạn.")
+        if m.status == Membership.Status.GRACE:
+            raise ApiError(409, "MEMBERSHIP_IN_GRACE", "Gói thành viên đang trong thời gian gia hạn.")
+        if now >= m.period_end:
+            if m.auto_renew and now < m.period_end + GRACE:
+                raise ApiError(409, "MEMBERSHIP_IN_GRACE", "Gói thành viên đang trong thời gian gia hạn.")
+            raise ApiError(409, "MEMBERSHIP_EXPIRED", "Gói thành viên đã hết hạn.")
+        if m.renewals.filter(status=Renewal.Status.PENDING).exists():
+            raise ApiError(409, "RENEWAL_PENDING", "Gói thành viên đang chờ gia hạn nên không thể tạm dừng.")
+        if is_paused(m, now) or MembershipPause.objects.filter(membership=m, paid_cycle_id=m.periods).exists():
+            raise ApiError(409, "ALREADY_PAUSED", "Bạn đã tạm dừng gói thành viên trong chu kỳ thanh toán này.")
+
+        original_end = m.period_end
+        revised_end = original_end + timedelta(days=days)
+        try:
+            with transaction.atomic():
+                pause = MembershipPause.objects.create(
+                    user=user,
+                    membership=m,
+                    paid_cycle_id=m.periods,
+                    starts_at=now,
+                    ends_at=ends_at,
+                    duration_days=days,
+                    original_period_end=original_end,
+                    revised_period_end=revised_end,
+                    status=MembershipPause.Status.ACTIVE,
+                    created_at=now,
+                )
+        except IntegrityError:
+            raise ApiError(
+                409, "ALREADY_PAUSED", "Bạn đã tạm dừng gói thành viên trong chu kỳ thanh toán này."
+            ) from None
+
+        _record_pause_event(pause, "pause_started", "", now)
+        m.period_end = revised_end
+        m.pause_offset_days += days
+        m.save(update_fields=["period_end", "pause_offset_days"])
+        _, notices = _apply_pause_effects_locked(pause, now)
+
+    waitlist.send(notices)
+    return latest(user)
+
+
+def resume_paused(now: datetime) -> int:
+    """Job: transition active pauses whose resume time has arrived to resumed (idempotent)."""
+    due = MembershipPause.objects.filter(status=MembershipPause.Status.ACTIVE, ends_at__lte=now).order_by(
+        "ends_at", "id"
+    )
+    resumed = 0
+    for pid, mid in list(due.values_list("pk", "membership_id")):
+        try:
+            with transaction.atomic():
+                m = _lock(mid)
+                if m is None:
+                    continue
+                p = (
+                    MembershipPause.objects.select_for_update()
+                    .filter(pk=pid, status=MembershipPause.Status.ACTIVE, ends_at__lte=now)
+                    .first()
+                )
+                if p is None:
+                    continue
+                _record_pause_event(p, "pause_resumed", "", now)
+                p.status = MembershipPause.Status.RESUMED
+                p.resumed_at = now
+                p.save(update_fields=["status", "resumed_at"])
+                resumed += 1
+        except Exception:  # noqa: BLE001 - one pause must not block the others; retried next tick
+            log.exception("resuming pause %s failed; will retry next tick", pid)
+    return resumed

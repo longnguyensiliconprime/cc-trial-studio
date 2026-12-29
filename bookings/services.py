@@ -28,6 +28,7 @@ HALF_REFUND_NOTICE = timedelta(hours=2)
 NOTICE = "NOTICE"
 SCHEDULE_CHANGED = "SCHEDULE_CHANGED"
 MEMBERSHIP_EXPIRED = "MEMBERSHIP_EXPIRED"  # F4: cancelled by the studio because the membership it used expired
+MEMBERSHIP_PAUSED = "MEMBERSHIP_PAUSED"  # KAN-1481: cancelled because the membership was paused
 
 
 def refund_for(cls, credits_paid: int, now, booking: Booking | None = None) -> int:

@@ -169,6 +169,8 @@ def promote(cls: StudioClass) -> list[Notice]:
         member = User.objects.select_for_update().get(pk=entry.user_id)
         if suspensions.active(member.id, now):  # skipped silently; keeps their place
             continue
+        if memberships.is_paused_user(member.id, now):  # skipped silently; keeps their place
+            continue
         m = memberships.usable(member.id, now)
         if m is not None:
             if memberships.day_full(m, cls):  # skipped silently, like a suspension; keeps their place
@@ -181,7 +183,8 @@ def promote(cls: StudioClass) -> list[Notice]:
             continue
         if offer:
             entry.status, entry.offered_at, entry.offer_expires_at = OFFERED, now, now + OFFER_TTL
-            entry.save(update_fields=["status", "offered_at", "offer_expires_at"])
+            entry.offered_via_membership = m is not None
+            entry.save(update_fields=["status", "offered_at", "offer_expires_at", "offered_via_membership"])
             notices.append(_offer_email(member, cls, entry, via_membership=m is not None))
             free -= 1
             continue

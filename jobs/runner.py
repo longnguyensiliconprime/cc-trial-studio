@@ -12,6 +12,7 @@ from jobs.tasks import (
     expire_waitlist_offers,
     extend_series,
     renew_memberships,
+    resume_paused_memberships,
     send_reminders,
 )
 
@@ -19,7 +20,8 @@ log = logging.getLogger(__name__)
 
 # Each job is a callable(now) -> int (items handled); all run on every tick.
 JOBS = [expire_checkouts, send_reminders, expire_waitlist_offers, close_started_waitlists, auto_mark_attended,
-        extend_series, renew_memberships, advance_memberships, cancel_expired_membership_bookings]
+        extend_series, resume_paused_memberships, renew_memberships, advance_memberships,
+        cancel_expired_membership_bookings]
 
 
 def run_due_jobs() -> int:

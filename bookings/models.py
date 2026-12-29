@@ -74,6 +74,7 @@ class WaitlistEntry(models.Model):
     short_notified_at = models.DateTimeField(null=True, blank=True)
     offered_at = models.DateTimeField(null=True, blank=True)
     offer_expires_at = models.DateTimeField(null=True, blank=True)
+    offered_via_membership = models.BooleanField(default=False)
     # F3-B: when the class's start last moved by more than 60 minutes while this entry was in line. A booking the
     # member gets from this entry inherits it (bookings.class_changes.inherit_window), so the same free-cancel
     # window [schedule_changed_at, + 48 h) applies to it.
