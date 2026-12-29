@@ -3,6 +3,84 @@
 Endpoints added or changed since the API-change rules (`.agents/skills/api-change/SKILL.md`). Conventions —
 JSON, camelCase, `Authorization: Bearer <token>`, the error shape, roles — are in [spec/v1.md](spec/v1.md) §3–4.
 
+## Classes
+
+### GET /api/classes
+
+Who: public (anonymous and every role → 200). Classes starting in `[from, to]` (studio-local dates; default `from=today`, `to=from+6 days`, max 92 days). Each occurrence exposes `ratingAverage` (numeric, rounded to one decimal) only once at least 3 unique members have rated that occurrence; omitted below the threshold. Never exposes comment text or member identity.
+Query: `from` (`YYYY-MM-DD`), `to` (`YYYY-MM-DD`).
+Errors: 422 VALIDATION_ERROR (`from`, `to`).
+
+Request:
+
+```http
+GET /api/classes?from=2026-02-02&to=2026-02-02 HTTP/1.1
+```
+
+Response `200`:
+
+```json
+[{"id": 16, "title": "Yoga sáng", "description": "", "instructorId": 89, "instructor": {"id": 89, "fullName": "Cô Mai"}, "startsAt": "2026-02-02T09:00:00+07:00", "endsAt": "2026-02-02T10:00:00+07:00", "durationMinutes": 60, "capacity": 10, "creditCost": 1, "bookedCount": 3, "spotsLeft": 7, "status": "scheduled", "seriesId": null, "ratingAverage": 4.7}]
+```
+
+### PUT /api/classes/{id}/rating
+
+Who: member (admin, instructor → 403; anonymous → 401). Creates or updates the caller's single rating for a scheduled class occurrence they attended, within `[endsAt + 24h, endsAt + 24h + 7 elapsed days)`.
+Body: `stars` (integer 1–5), optional `comment` (plain text, trimmed, max 500 chars after trimming).
+Errors: 404 NOT_FOUND; 409 CLASS_CANCELLED, RATING_NOT_ELIGIBLE, RATING_WINDOW_CLOSED; 422 VALIDATION_ERROR (`stars`, `comment`).
+
+Request:
+
+```http
+PUT /api/classes/16/rating HTTP/1.1
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"stars": 5, "comment": "Lớp rất hay!"}
+```
+
+Response `200`:
+
+```json
+{"id": 1, "stars": 5}
+```
+
+### GET /api/instructor/classes/{id}/ratings
+
+Who: instructor (admin, member → 403; anonymous → 401). Returns `ratingCount`, `average` (numeric rounded to 1 decimal, or `null` when 0 ratings) and visible (non-hidden, non-empty) comments as `{id, text}` without member identity for the instructor's own past class occurrence.
+Errors: 404 NOT_FOUND (unknown class or another instructor's class); 409 CLASS_NOT_ENDED.
+
+Request:
+
+```http
+GET /api/instructor/classes/16/ratings HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response `200`:
+
+```json
+{"ratingCount": 3, "average": 4.7, "comments": [{"id": 1, "text": "Lớp rất hay!"}]}
+```
+
+### POST /api/admin/class-ratings/{id}/hide
+
+Who: admin (instructor, member → 403; anonymous → 401). Hides a rating's comment from the instructor while keeping its star value in counts and averages. Remains hidden even if the member later edits the rating.
+Errors: 404 NOT_FOUND.
+
+Request:
+
+```http
+POST /api/admin/class-ratings/1/hide HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response `200`:
+
+```json
+{"id": 1, "classId": 16, "stars": 5, "commentHidden": true}
+```
+
 ## Billing
 
 ### POST /api/payments/webhook

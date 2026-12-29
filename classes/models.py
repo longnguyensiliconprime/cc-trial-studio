@@ -58,3 +58,28 @@ class StudioClass(models.Model):
     @property
     def ends_at(self):
         return self.starts_at + timedelta(minutes=self.duration_minutes)
+
+
+class ClassRating(models.Model):
+    """A member's rating (1..5 stars + optional comment) for a single class occurrence."""
+
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="class_ratings")
+    studio_class = models.ForeignKey(StudioClass, on_delete=models.CASCADE, related_name="ratings")
+    stars = models.PositiveSmallIntegerField()
+    comment = models.TextField(blank=True, default="")
+    comment_hidden = models.BooleanField(default=False)
+    hidden_at = models.DateTimeField(null=True, blank=True)
+    hidden_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["member", "studio_class"], name="one_rating_per_member_class"),
+            models.CheckConstraint(condition=models.Q(stars__gte=1, stars__lte=5), name="rating_stars_1_to_5"),
+        ]
+        indexes = [
+            models.Index(fields=["studio_class", "id"], name="class_rating_class_id"),
+        ]

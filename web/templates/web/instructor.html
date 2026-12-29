@@ -28,4 +28,25 @@
   {% endif %}
 </div>
 {% empty %}<p class="muted">Bạn chưa có lớp nào sắp tới.</p>{% endfor %}
+
+<h2>Đánh giá các lớp đã kết thúc</h2>
+{% for pr in past_ratings %}
+<div class="card" data-testid="instructor-past-rating-row" data-rating-class-id="{{ pr.c.id }}">
+  <strong>{{ pr.c.title }}</strong>
+  <div class="muted">{{ pr.time }}</div>
+  <div>
+    <span data-testid="instructor-rating-count">{{ pr.ratingCount }} lượt đánh giá</span>
+    {% if pr.average is not None %}
+    · <span data-testid="instructor-rating-average">Trung bình: {{ pr.average|floatformat:"1u" }}/5</span>
+    {% endif %}
+  </div>
+  {% if pr.comments %}
+  <ul>
+    {% for cm in pr.comments %}
+    <li data-testid="instructor-rating-comment" data-rating-id="{{ cm.id }}">{{ cm.text }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% empty %}<p class="muted">Chưa có lớp đã kết thúc nào.</p>{% endfor %}
 {% endblock %}

@@ -6,10 +6,10 @@ from rest_framework.views import APIView
 from bookings import attendance, waitlist
 from bookings import services as booking_services
 from bookings.attendance import roster
-from classes import series, services
+from classes import ratings, series, services
 from classes.models import StudioClass
 from core import clock
-from core.auth import IsAdmin, IsInstructor, IsInstructorOrAdmin
+from core.auth import IsAdmin, IsInstructor, IsInstructorOrAdmin, IsMember
 from core.errors import ApiError, validation_error
 from core.validation import parse_day
 
@@ -25,7 +25,8 @@ class PublicClassesView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        return Response([services.to_dict(c) for c in services.list_between(*_range(request))])
+        rows = ratings.attach_public_averages(services.list_between(*_range(request)))
+        return Response([services.to_dict(c) for c in rows])
 
 
 class AdminClassesView(APIView):
@@ -118,3 +119,26 @@ class AttendanceView(APIView):
         d = request.data if isinstance(request.data, dict) else {}
         booking = attendance.mark(request.user, pk, d.get("bookingId"), d.get("status"))
         return Response(attendance.roster_row(booking))
+
+
+class ClassRatingView(APIView):
+    permission_classes = [IsMember]
+
+    def put(self, request, pk):
+        rating = ratings.submit_rating(request.user, pk, request.data)
+        return Response(ratings.rating_response(rating))
+
+
+class InstructorClassRatingsView(APIView):
+    permission_classes = [IsInstructor]
+
+    def get(self, request, pk):
+        return Response(ratings.instructor_class_ratings(request.user, pk))
+
+
+class AdminHideRatingView(APIView):
+    permission_classes = [IsAdmin]
+
+    def post(self, request, pk):
+        rating = ratings.hide_comment(request.user, pk)
+        return Response(ratings.hide_response(rating))

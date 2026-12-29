@@ -13,7 +13,9 @@ from bookings import class_changes, suspensions, waitlist
 from bookings import services as bookings
 from bookings.models import HELD, Booking
 from calendars import services as calendars
+from classes import ratings
 from classes import services as classes
+from classes.models import ClassRating
 from core import clock
 from core.errors import ApiError
 from core.validation import parse_day
@@ -54,7 +56,7 @@ def classes_page(request):
     except ApiError:
         start = clock.today()
     end = start + timedelta(days=6)
-    rows = classes.list_between(start, end)
+    rows = ratings.attach_public_averages(classes.list_between(start, end))
     mine, waiting = set(), {}
     if request.user.is_authenticated and request.user.role == "member":
         mine = set(Booking.objects.filter(user=request.user, status__in=HELD).values_list("studio_class_id", flat=True))
@@ -63,7 +65,8 @@ def classes_page(request):
     items = []
     for c in rows:
         it = {"c": c, "time": clock.format_vi(c.starts_at), "spots": classes.spots_left(c),
-              "mine": c.id in mine, "past": c.starts_at <= now, "entry": waiting.get(c.id)}
+              "mine": c.id in mine, "past": c.starts_at <= now, "entry": waiting.get(c.id),
+              "rating_average": getattr(c, "public_rating_average", None)}
         e = it["entry"]
         if e is not None:
             it["position"] = waitlist.position(e)
@@ -127,10 +130,23 @@ STATUS_LABELS = {"booked": "Đã đặt", "cancelled": "Đã hủy", "late_cance
 def me_page(request):
     now = clock.now()
     confirming = request.GET.get("cancel", "")
+    my_bookings = list(bookings.bookings_for(request.user))
+    my_ratings = {
+        rt.studio_class_id: rt
+        for rt in ClassRating.objects.filter(
+            member=request.user, studio_class_id__in=[b.studio_class_id for b in my_bookings]
+        )
+    }
     rows = []
-    for b in bookings.bookings_for(request.user):
+    for b in my_bookings:
+        can_rate = (
+            b.status == Booking.Status.ATTENDED
+            and ratings.is_eligible(request.user, b.studio_class)
+            and ratings.is_window_open(b.studio_class, now)
+        )
         r = {"b": b, "time": clock.format_vi(b.studio_class.starts_at), "status": STATUS_LABELS.get(b.status, b.status),
-             "cancellable": b.status == "booked" and b.studio_class.starts_at > now}
+             "cancellable": b.status == "booked" and b.studio_class.starts_at > now,
+             "can_rate": can_rate, "rating": my_ratings.get(b.studio_class_id)}
         if r["cancellable"] and confirming == str(b.id):
             r["refund"] = bookings.refund_for(b.studio_class, b.credits_paid, now, b)
             r["schedule_changed"] = class_changes.free_cancel_open(b, now)
@@ -204,3 +220,20 @@ def auto_renew_action(request):
     on = request.POST.get("autoRenew") == "1"
     return act(request, lambda: memberships.set_auto_renew(request.user, {"autoRenew": on}),
                "Đã bật tự động gia hạn." if on else "Đã tắt tự động gia hạn.", "/me")
+
+
+@require_POST
+@role_required("member", back="/me")
+def rate_class_action(request, pk):
+    raw_stars = (request.POST.get("stars") or "").strip()
+    try:
+        stars = int(raw_stars)
+    except ValueError:
+        stars = raw_stars if raw_stars != "" else None
+    comment = request.POST.get("comment")
+    return act(
+        request,
+        lambda: ratings.submit_rating(request.user, pk, {"stars": stars, "comment": comment}),
+        "Đã lưu đánh giá.",
+        "/me",
+    )

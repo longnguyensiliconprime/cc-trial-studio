@@ -13,3 +13,8 @@ All notable changes to this project are documented in this file.
 - `docs/api.md` API reference and cursor pagination helper (`core/pagination.py`).
 - README: how to stop the app, and how to reset its data (KAN-1466).
 - README: how to remove the test database after a test run (KAN-1466).
+- Class ratings and comment moderation (KAN-1480): attended members can submit/edit 1–5 star ratings and optional
+  comments within `[endsAt + 24h, +7 elapsed days)` via `PUT /api/classes/{id}/rating` and `/me`, instructors can
+  view past occurrence aggregates and visible comments via `GET /api/instructor/classes/{id}/ratings` and
+  `/instructor`, admins can hide comments via `POST /api/admin/class-ratings/{id}/hide` and `/admin`, and public
+  class listings expose `ratingAverage` (1 decimal) once at least 3 unique members rate an occurrence.
