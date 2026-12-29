@@ -1,0 +1,74 @@
+name: TEST R9 Evidence
+on:
+  pull_request:
+    branches: [test/port-r9-proof-base]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/port-r9-proof-head'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-dev.txt
+      - run: pytest tests/test_r9_clock_proof.py --junitxml=r9-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: port-r9-junit
+          path: r9-junit.xml
+          if-no-files-found: error
+
+  publish:
+    needs: test
+    if: always() && needs.test.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/port-r9-proof-head'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: port-r9-junit
+      - uses: actions/github-script@v7
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const xml = fs.readFileSync('r9-junit.xml', 'utf8');
+            const totals = xml.match(/<testsuite\s[^>]+>/)?.[0];
+            if (!totals || !/<testcase\s[^>]*name="test_r9_a01_date_bounds"/.test(xml)) {
+              throw new Error('Missing expected JUnit evidence');
+            }
+            const getCount = (field) => {
+              const value = totals.match(new RegExp('\\b' + field + '="([0-9]+)"'))?.[1];
+              if (value === undefined) throw new Error('Missing JUnit count ' + field);
+              return Number(value);
+            };
+            const pr = context.payload.pull_request;
+            const file = {
+              pr: pr.number,
+              head: pr.head.sha,
+              base: pr.base.sha,
+              branch: pr.base.ref,
+              workflowRunId: context.runId,
+              runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+              githubTestJob: process.env.TEST_RESULT,
+              tests: { 'R9-A01': { ran: getCount('tests'), failed: getCount('failures'),
+                  errors: getCount('errors'), skipped: getCount('skipped') } }
+            };
+            const { owner, repo } = context.repo;
+            const path = 'r9-proof/' + file.head + '-' + file.workflowRunId + '-' + file.runAttempt + '.json';
+            await github.rest.repos.createOrUpdateFileContents({
+              owner, repo, path, branch: 'test/port-r9-evidence',
+              message: 'TEST R9 publish test evidence',
+              content: Buffer.from(JSON.stringify(file) + '\n').toString('base64')
+            });
