@@ -547,6 +547,7 @@ def test_r9_d04_both_members_see_own_transfer_and_balance_within_auth_boundaries
     client.force_login(recipient)
     r_page = client.get("/me").content.decode()
     assert 'data-testid="credit-balance">1<' in r_page
+    assert f'data-testid="member-id">Mã thành viên của bạn: {recipient.id}<' in r_page
     assert "Lan Nguyễn" in r_page and "Nhận tặng buổi tập" in r_page
     assert "sender_secret@example.com" not in r_page
 

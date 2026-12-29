@@ -137,6 +137,7 @@
 
 <h2>Tặng buổi tập</h2>
 <div class="card">
+  <div class="muted" data-testid="member-id">Mã thành viên của bạn: {{ user.id }}</div>
   <form method="post" action="/me/credits/transfers" data-testid="credit-transfer-form">{% csrf_token %}
     <input type="hidden" name="transferId" value="{{ new_transfer_id }}">
     <label>Mã thành viên nhận (1 buổi tập đã mua)
