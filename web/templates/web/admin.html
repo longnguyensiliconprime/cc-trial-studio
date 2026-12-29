@@ -96,6 +96,28 @@
   </form>
   <ul>{% for i in instructors %}<li>{{ i.full_name }} · <span class="muted">{{ i.email }}</span></li>{% endfor %}</ul>
 </div>
+
+<h2 id="ratings">Đánh giá lớp học</h2>
+<div class="card">
+  <table>
+    {% for it in ratings %}
+    <tr data-testid="admin-rating-row" data-rating-id="{{ it.r.id }}">
+      <td><strong>{{ it.r.studio_class.title }}</strong><div class="muted">{{ it.time }}</div></td>
+      <td>{{ it.r.stars }}/5</td>
+      <td>{% if it.r.comment %}{{ it.r.comment }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>
+        {% if it.r.comment_hidden %}
+        <span class="muted" data-testid="rating-hidden-badge">Đã ẩn</span>
+        {% else %}
+        <form method="post" action="/admin/class-ratings/{{ it.r.id }}/hide">{% csrf_token %}
+          <button class="secondary" type="submit" data-testid="btn-hide-rating">Ẩn nhận xét</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% empty %}<tr><td class="muted">Chưa có đánh giá nào.</td></tr>{% endfor %}
+  </table>
+</div>
 <script>
 document.querySelectorAll("form[data-confirm]").forEach(function (f) {
   f.addEventListener("submit", function (e) { if (!window.confirm(f.dataset.confirm)) e.preventDefault(); });

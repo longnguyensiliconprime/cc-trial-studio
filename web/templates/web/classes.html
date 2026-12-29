@@ -18,6 +18,9 @@
       <div data-testid="class-time">{{ it.time }}</div>
       <div class="muted">{{ it.c.duration_minutes }} phút · {{ it.c.instructor.full_name }} · {{ it.c.credit_cost }} buổi</div>
       <div class="muted">Còn <span data-testid="class-spots">{{ it.spots }}</span>/{{ it.c.capacity }} chỗ</div>
+      {% if it.rating_average is not None %}
+      <div class="muted" data-testid="class-rating-average">Đánh giá: {{ it.rating_average|floatformat:"1u" }}/5</div>
+      {% endif %}
     </div>
     <form method="post" action="/classes/{{ it.c.id }}/book">{% csrf_token %}
       <input type="hidden" name="back" value="{{ request.get_full_path }}">

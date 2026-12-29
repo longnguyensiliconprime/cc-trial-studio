@@ -12,6 +12,7 @@ from billing import services as billing
 from billing.models import CreditPack
 from bookings import attendance, waitlist
 from bookings import services as bookings
+from classes import ratings
 from classes import services as classes
 from classes.models import StudioClass
 from core import clock
@@ -58,6 +59,7 @@ def _admin_page(request, form=None, editing=None, status=200):
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)}
                   for p in CreditPack.objects.order_by("-active", "price_vnd")],
         "plans": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in Plan.objects.order_by("-active", "price_vnd")],
+        "ratings": [{"r": r, "time": clock.format_vi(r.studio_class.starts_at)} for r in ratings.admin_list_ratings()],
         "form": form or {"duration": 60, "capacity": 10, "credit_cost": 1},
         "editing": editing,
     }
@@ -135,6 +137,12 @@ def admin_invite_instructor(request):
                lambda u: f"Đã gửi lời mời tới {u.email}.", "/admin#instructors")
 
 
+@require_POST
+@role_required("admin", back="/admin")
+def admin_hide_rating(request, pk):
+    return act(request, lambda: ratings.hide_comment(request.user, pk), "Đã ẩn nhận xét.", "/admin#ratings")
+
+
 @role_required("instructor")
 def instructor_page(request):
     now = clock.now()
@@ -142,7 +150,8 @@ def instructor_page(request):
     items = [{"c": c, "time": clock.format_vi(c.starts_at), "roster": attendance.roster(c),
               "waitlist": waitlist.line_for(c), "can_mark": attendance.is_open(c, now), "ended": c.ends_at <= now}
              for c in classes.instructor_recent(request.user, now - attendance.CLOSES_AFTER_END)]
-    return render(request, "web/instructor.html", {"items": items})
+    past_ratings = ratings.instructor_past_ratings(request.user, now)
+    return render(request, "web/instructor.html", {"items": items, "past_ratings": past_ratings})
 
 
 ATTENDANCE_LABELS = {"attended": "Đã ghi nhận có mặt.", "no_show": "Đã ghi nhận vắng mặt."}
