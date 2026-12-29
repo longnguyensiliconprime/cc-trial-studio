@@ -1,0 +1,159 @@
+name: Port R6 trial evidence 2812
+
+on:
+  pull_request:
+    branches: [test/port-release-2812]
+    paths:
+      - core/port_trial_batches.py
+      - tests/test_port_trial_batches.py
+      - .github/workflows/port-r6-evidence-2812.yml
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    if: github.repository == 'longnguyensiliconprime/cc-trial-studio' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/port-r6-control-2812'
+    runs-on: ubuntu-latest
+    name: port/${{ matrix.sample }}/${{ matrix.test_id }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sample: [agent, control]
+        test_id:
+          - test_zero_batches
+          - test_batches_at_boundaries
+          - 'test_rejects_invalid_batch_quantities[11]'
+          - 'test_rejects_invalid_batch_quantities[-1]'
+          - 'test_rejects_invalid_batch_quantities[True]' 
+    steps:
+      - name: Checkout the commit named by this case
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sample == 'agent' && '94759893918bd9e5c43cb8d815ec2f0a901f8766' || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Report checked-out commit
+        id: checkout_head
+        run: printf 'tested_sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: port_tested_sha=${{ steps.checkout_head.outputs.tested_sha }}
+        run: test -n "$TESTED_SHA" && test "$TESTED_SHA" = "$EXPECTED_SHA"
+        env:
+          TESTED_SHA: ${{ steps.checkout_head.outputs.tested_sha }}
+          EXPECTED_SHA: ${{ matrix.sample == 'agent' && '94759893918bd9e5c43cb8d815ec2f0a901f8766' || github.event.pull_request.head.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pytest
+        run: python -m pip install pytest==8.4.2
+      - name: Run the named unit test
+        id: pytest_run
+        env:
+          TEST_ID: ${{ matrix.test_id }}
+        run: |
+          python -m pytest --noconftest -c /dev/null "tests/test_port_trial_batches.py::${TEST_ID}" --junitxml=port-trial-junit.xml
+      - name: Read the JUnit evidence
+        if: always()
+        id: classify
+        env:
+          TEST_ID: ${{ matrix.test_id }}
+          PYTEST_OUTCOME: ${{ steps.pytest_run.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          path = Path("port-trial-junit.xml")
+          verdict = "error"
+          if path.is_file():
+              root = ElementTree.parse(path).getroot()
+              cases = [case for case in root.iter("testcase") if case.get("name") == os.environ["TEST_ID"]]
+              if not cases:
+                  verdict = "missing"
+              elif len(cases) == 1:
+                  children = {child.tag for child in cases[0]}
+                  outcome = os.environ["PYTEST_OUTCOME"]
+                  if "error" in children:
+                      verdict = "error"
+                  elif "failure" in children:
+                      verdict = "fail"
+                  elif "skipped" in children:
+                      verdict = "skipped"
+                  elif outcome == "success":
+                      verdict = "pass"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"verdict={verdict}", file=output)
+          PY
+      - name: evidence_pass
+        if: always() && steps.classify.outputs.verdict == 'pass'
+        run: echo 'A matching JUnit test ran and passed.'
+      - name: evidence_fail
+        if: always() && steps.classify.outputs.verdict == 'fail'
+        run: echo 'A matching JUnit test ran and failed.'
+      - name: evidence_skipped
+        if: always() && steps.classify.outputs.verdict == 'skipped'
+        run: echo 'A matching JUnit test was skipped.'
+      - name: evidence_missing
+        if: always() && steps.classify.outputs.verdict == 'missing'
+        run: echo 'No matching JUnit test was present.'
+      - name: evidence_error
+        if: always() && steps.classify.outputs.verdict == 'error'
+        run: echo 'The infrastructure could not prove that the expected test ran.'
+      - name: Store the result for human review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: port-r6-${{ matrix.sample }}-${{ strategy.job-index }}-attempt-${{ github.run_attempt }}
+          path: port-trial-junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+  independent_ac_02:
+    if: github.repository == 'longnguyensiliconprime/cc-trial-studio' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/port-r6-control-2812'
+    name: port/oracle/AC-02
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Report checked-out commit
+        id: head
+        run: printf 'tested_sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: port_tested_sha=${{ steps.head.outputs.tested_sha }}
+        env:
+          TESTED: ${{ steps.head.outputs.tested_sha }}
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: test "$TESTED" = "$EXPECTED"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest==8.4.2
+      - name: Run independent check of the approved example
+        id: oracle
+        run: |
+          cat > tests/port_reviewer_oracle.py <<'PYTEST'
+          from core.port_trial_batches import count_trial_batches
+
+          def test_independent_ac_02():
+              assert count_trial_batches(4) == 2
+          PYTEST
+          python -m pytest --noconftest -c /dev/null tests/port_reviewer_oracle.py --junitxml=port-r6-oracle.xml
+      - name: evidence_fail
+        if: always() && steps.oracle.outcome == 'failure'
+        run: |
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = list(ElementTree.parse('port-r6-oracle.xml').iter('testcase'))
+          assert len(cases) == 1 and cases[0].get('name') == 'test_independent_ac_02'
+          failure = cases[0].find('failure')
+          assert failure is not None and 'assert 1 == 2' in (failure.get('message') or '')
+          PY
+      - name: Store the independent result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: port-r6-independent-ac-02-attempt-${{ github.run_attempt }}
+          path: port-r6-oracle.xml
+          retention-days: 7
