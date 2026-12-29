@@ -437,10 +437,12 @@ def test_r9_d03_recipient_books_with_gifted_credit_until_30_day_expiry(
     clock.set_override(t_719h)
     assert r_dst_api.get("/api/me/credits").json()["balance"] == 1
 
-    # Exactly 30*24h elapsed (2026-03-31 10:00 EDT) -> expired! Booking gives 402 and writes one gift_expired row.
+    # Exactly 30*24h elapsed (2026-03-31 10:00 EDT) -> expired; sender sees remaining=0 even before recipient reads.
     t_720h = datetime(2026, 3, 31, 10, 0, tzinfo=ny)
     assert (t_720h.astimezone(UTC) - t_dst.astimezone(UTC)) == timedelta(days=30)
     clock.set_override(t_720h)
+    sender_view = sender_api.get(f"/api/me/credits/transfers/{tid3}").json()
+    assert sender_view["transfer"]["remaining"] == 0
     cls_after_dst = make_class(starts_at=t_720h + timedelta(days=2))
     expired_book = r_dst_api.post(f"/api/classes/{cls_after_dst.id}/bookings")
     assert expired_book.status_code == 402

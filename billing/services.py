@@ -89,9 +89,11 @@ def credits_for(user) -> dict:
     }
 
 
-def transfer_to_dict(t: CreditTransfer, viewer_id: int) -> dict:
+def transfer_to_dict(t: CreditTransfer, viewer_id: int, *, now=None) -> dict:
     sent = t.sender_id == viewer_id
     counterparty = t.recipient if sent else t.sender
+    checked_at = now if now is not None else clock.now()
+    remaining = 0 if t.expires_at <= checked_at else t.gift_remaining
     return {
         "transferId": str(t.id),
         "direction": "sent" if sent else "received",
@@ -99,7 +101,7 @@ def transfer_to_dict(t: CreditTransfer, viewer_id: int) -> dict:
         "counterparty": {"fullName": counterparty.full_name},
         "createdAt": clock.iso(t.created_at),
         "expiresAt": clock.iso(t.expires_at),
-        "remaining": t.gift_remaining,
+        "remaining": remaining,
     }
 
 
