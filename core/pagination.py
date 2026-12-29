@@ -1,8 +1,8 @@
 """Cursor pagination for list endpoints: ?limit= (1-100, default 20) and an opaque, signed ?cursor=.
 
-Rows are ordered by `keys` (integer columns, the last one must be `id`) and paged with a keyset condition, so rows
-added or removed between requests are neither skipped nor repeated. The cursor is bound to `scope` (the endpoint
-and its filters): a cursor from another endpoint or other filters is rejected.
+Rows are ordered by `keys` (integer or datetime columns, the last one must be `id`) and paged with a keyset
+condition, so rows added or removed between requests are neither skipped nor repeated. The cursor is bound to
+`scope` (the endpoint and its filters): a cursor from another endpoint or other filters is rejected.
 """
 
 import base64
@@ -10,6 +10,7 @@ import binascii
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
 from django.db.models import Q
@@ -18,6 +19,16 @@ from core.errors import validation_error
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def to_micros(dt: datetime) -> int:
+    """Exact microseconds since the Unix epoch (float timestamps would lose precision)."""
+    return (dt - EPOCH) // timedelta(microseconds=1)
+
+
+def from_micros(value: int) -> datetime:
+    return EPOCH + timedelta(microseconds=value)
 
 
 def _sign(payload: bytes) -> str:
@@ -36,7 +47,7 @@ def _decode(cursor: str, scope: str, n: int) -> list:
         payload = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
     except (binascii.Error, ValueError):
         raise bad from None
-    if not hmac.compare_digest(sig, _sign(payload)):
+    if not hmac.compare_digest(sig.encode(), _sign(payload).encode()):
         raise bad
     try:
         got_scope, values = json.loads(payload)
@@ -53,7 +64,7 @@ def parse_limit(params) -> int:
     raw = params.get("limit")
     if raw is None:
         return DEFAULT_LIMIT
-    if not (isinstance(raw, str) and raw.isdigit() and len(raw) <= 3 and 1 <= int(raw) <= MAX_LIMIT):
+    if not (isinstance(raw, str) and raw.isascii() and raw.isdigit() and len(raw) <= 3 and 1 <= int(raw) <= MAX_LIMIT):
         raise validation_error({"limit": f"Phải là số nguyên từ 1 đến {MAX_LIMIT}."})
     return int(raw)
 
@@ -68,15 +79,20 @@ def _after(keys: tuple[str, ...], values: list, desc: bool) -> Q:
     return cond
 
 
-def paginate(params, qs, keys: tuple[str, ...] = ("id",), *, desc=False, scope="") -> tuple[list, str | None]:
-    """Return (rows, nextCursor) for one page of `qs`. `params` is request.query_params."""
+def paginate(params, qs, keys: tuple[str, ...] = ("id",), *, desc=False, scope="",
+             datetime_keys: tuple[str, ...] = ()) -> tuple[list, str | None]:
+    """Return (rows, nextCursor) for one page of `qs`. `params` is request.query_params; name the `keys` that are
+    datetime columns in `datetime_keys`."""
     limit = parse_limit(params)
     qs = qs.order_by(*(f"-{k}" if desc else k for k in keys))
     cursor = params.get("cursor")
     if cursor is not None:
-        qs = qs.filter(_after(keys, _decode(cursor, scope, len(keys)), desc))
+        values = _decode(cursor, scope, len(keys))
+        values = [from_micros(v) if k in datetime_keys else v for k, v in zip(keys, values, strict=True)]
+        qs = qs.filter(_after(keys, values, desc))
     rows = list(qs[: limit + 1])
     if len(rows) <= limit:
         return rows, None
     rows = rows[:limit]
-    return rows, _encode([getattr(rows[-1], k) for k in keys], scope)
+    last = [getattr(rows[-1], k) for k in keys]
+    return rows, _encode([to_micros(v) if k in datetime_keys else v for k, v in zip(keys, last, strict=True)], scope)

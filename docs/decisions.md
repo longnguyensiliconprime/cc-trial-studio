@@ -47,9 +47,16 @@ compiler), gunicorn; dev: pytest, pytest-django, ruff. No extra libraries so far
   Classes may be created at any time (no "must be in the future" rule) so the admin can back-fill.
 - Only `scheduled` classes can be edited (PATCH on a cancelled class → 409 `CLASS_CANCELLED`); capacity
   can't be lowered below the current number of bookings (422). Cancelling twice → 409 `CLASS_CANCELLED`.
-- "A class with bookings" means *active* bookings: a class whose bookings were all cancelled by members can
-  still be deleted (its cancelled bookings go with it).
+- "A class with bookings" (409 `CLASS_HAS_BOOKINGS` on delete) means active bookings or history: any rating, hidden or
+  not, and any booking whose status is not `cancelled` (so attended, no-show, late-cancelled and studio-cancelled ones
+  count). A class with only `cancelled` bookings and no ratings can still be deleted (those bookings go with it).
 - `/api/classes` includes cancelled classes (with `status: cancelled`). The date range is limited to 92 days.
+- `/api/classes` is cursor-paginated only when `limit` or `cursor` is sent, so existing callers keep the bare array.
+  The cursor is bound to the resolved `from`/`to` dates and keeps `starts_at` as whole microseconds.
+- `/admin` pages through all ratings, 100 at a time, most recently updated first (`?ratings_after=`, test ids
+  `ratings-older`, `ratings-newest`); a malformed value shows the first page.
+- Rating comments are limited to 500 Unicode code points after line breaks become LF and the text is trimmed. `/me`
+  counts the same way in JavaScript instead of `maxlength`, which counts UTF-16 units.
 - `/api/instructor/classes` lists the instructor's classes that have not ended yet (including cancelled ones).
 - Class objects also expose `endsAt`, `bookedCount` and `instructor {id, fullName}`.
 
@@ -182,3 +189,9 @@ F3's choices are kept in each feature's spec:
 ## F4
 Membership choices are in [spec/f4-membership.md → Decisions](spec/f4-membership.md#decisions). New endpoints
 are documented in [api.md](api.md).
+- **One pause per paid interval** means the interval covering now. While an early renewal's interval has not started,
+  a pause belongs to the running one and moves the start of the renewed one, so intervals stay contiguous.
+- **Booking entitlement** is decided at a time read after the member row is locked: a request that waited while a pause
+  committed pays with credits (or gets 402), and waitlist promotion skips the paused member.
+- **Pause days are 24 elapsed hours.** They are added in UTC to the studio-local month-end anchor, so the end can move by
+  an hour on the wall clock across a daylight-saving change.

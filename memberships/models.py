@@ -76,7 +76,7 @@ class Renewal(models.Model):
 
 
 class MembershipPause(models.Model):
-    """One bounded pause of a membership within a paid cycle (`paid_cycle_id` == `Membership.periods`)."""
+    """One bounded pause of a membership within a paid cycle (`paid_cycle_id`: the paid month, from 1)."""
 
     class Status(models.TextChoices):
         ACTIVE = "active"

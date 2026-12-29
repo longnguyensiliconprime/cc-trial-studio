@@ -167,11 +167,12 @@ def promote(cls: StudioClass) -> list[Notice]:
         if free <= 0:
             break
         member = User.objects.select_for_update().get(pk=entry.user_id)
+        entitlement_at = clock.now()  # `now` may predate a wait for the member rows, see services.new_booking
         if suspensions.active(member.id, now):  # skipped silently; keeps their place
             continue
-        if memberships.is_paused_user(member.id, now):  # skipped silently; keeps their place
+        if memberships.is_paused_user(member.id, entitlement_at):  # skipped silently; keeps their place
             continue
-        m = memberships.usable(member.id, now)
+        m = memberships.usable(member.id, entitlement_at)
         if m is not None:
             if memberships.day_full(m, cls):  # skipped silently, like a suspension; keeps their place
                 continue
@@ -188,7 +189,7 @@ def promote(cls: StudioClass) -> list[Notice]:
             notices.append(_offer_email(member, cls, entry, via_membership=m is not None))
             free -= 1
             continue
-        booking = services.new_booking(member.id, cls, now)
+        booking = services.new_booking(member.id, cls, now, entitlement_at)
         entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.PROMOTED, now, booking
         entry.save(update_fields=["status", "ended_at", "booking"])
         notices += [services.confirmation_email(booking), _promoted_email(member, cls, booking)]

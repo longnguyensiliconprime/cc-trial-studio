@@ -5,7 +5,7 @@ from django.db.models import Count, Q
 
 from accounts.models import User
 from bookings import class_changes
-from bookings.models import HELD
+from bookings.models import HELD, Booking
 from classes import conflicts
 from classes.models import StudioClass
 from core import clock
@@ -157,11 +157,18 @@ def update_class(pk, data) -> StudioClass:
     return get_class(pk)
 
 
+def _has_history(cls) -> bool:
+    """True when deleting the class would destroy ratings or any booking other than one with status `cancelled`."""
+    return cls.ratings.exists() or cls.bookings.exclude(status=Booking.Status.CANCELLED).exists()
+
+
 def delete_class(pk) -> None:
     with transaction.atomic():
         cls = _lock(pk)
         if _active_bookings(cls):
             raise ApiError(409, "CLASS_HAS_BOOKINGS", "Lớp đã có người đặt; hãy hủy lớp thay vì xóa.")
+        if _has_history(cls):
+            raise ApiError(409, "CLASS_HAS_BOOKINGS", "Lớp đã có lịch sử đặt chỗ hoặc đánh giá nên không thể xóa.")
         cls.delete()
 
 
@@ -170,14 +177,19 @@ def day_range(day_from, day_to) -> tuple[datetime, datetime]:
     return datetime.combine(day_from, time.min, tz), datetime.combine(day_to + timedelta(days=1), time.min, tz)
 
 
-def list_between(day_from, day_to, qs=None) -> list[StudioClass]:
+def between_qs(day_from, day_to, qs=None):
+    """Classes (with spots, unordered) starting on the studio-local days day_from..day_to, both inclusive."""
     if day_to < day_from:
         raise validation_error({"to": "Phải sau hoặc bằng 'from'."})
     if (day_to - day_from).days >= MAX_RANGE_DAYS:
         raise validation_error({"to": f"Tối đa {MAX_RANGE_DAYS} ngày."})
     start, end = day_range(day_from, day_to)
     qs = StudioClass.objects.all() if qs is None else qs
-    return list(with_spots(qs.filter(starts_at__gte=start, starts_at__lt=end)).order_by("starts_at", "id"))
+    return with_spots(qs.filter(starts_at__gte=start, starts_at__lt=end))
+
+
+def list_between(day_from, day_to, qs=None) -> list[StudioClass]:
+    return list(between_qs(day_from, day_to, qs).order_by("starts_at", "id"))
 
 
 def instructor_recent(instructor, since) -> list[StudioClass]:

@@ -85,8 +85,8 @@
     <label>Đánh giá (1–5 sao)
       <input type="number" name="stars" min="1" max="5" value="{{ r.rating.stars|default:'' }}" data-testid="input-rating-stars" required>
     </label>
-    <label>Nhận xét (tối đa 500 ký tự)
-      <textarea name="comment" rows="2" maxlength="500" data-testid="input-rating-comment">{{ r.rating.comment|default:'' }}</textarea>
+    <label>Nhận xét (tối đa {{ max_comment_length }} ký tự)
+      <textarea name="comment" rows="2" data-max-codepoints="{{ max_comment_length }}" data-testid="input-rating-comment">{{ r.rating.comment|default:'' }}</textarea>
     </label>
     <button type="submit" data-testid="btn-submit-rating">{% if r.rating %}Cập nhật đánh giá{% else %}Gửi đánh giá{% endif %}</button>
   </form>
@@ -144,4 +144,24 @@
 </table></div>
 
 {% include "calendars/_me_calendar.html" %}
+<script>
+// Same count as classes.ratings.normalize_comment: LF line breaks, Python's str.strip() whitespace, code points.
+(function () {
+  var space = "[\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
+  var edges = new RegExp("^" + space + "|" + space + "$", "g");
+  document.querySelectorAll("textarea[data-max-codepoints]").forEach(function (t) {
+    var max = Number(t.dataset.maxCodepoints);
+    function check() {
+      var n = Array.from(t.value.replace(/\r\n?/g, "\n").replace(edges, "")).length;
+      t.setCustomValidity(n > max ? "Tối đa " + max + " ký tự." : "");
+      return n <= max;
+    }
+    t.addEventListener("input", check);
+    t.form.addEventListener("submit", function (e) {
+      if (!check()) { e.preventDefault(); t.reportValidity(); }
+    });
+    check();
+  });
+})();
+</script>
 {% endblock %}

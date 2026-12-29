@@ -8,25 +8,43 @@ JSON, camelCase, `Authorization: Bearer <token>`, the error shape, roles — are
 ### GET /api/classes
 
 Who: public (anonymous and every role → 200). Classes starting in `[from, to]` (studio-local dates; default `from=today`, `to=from+6 days`, max 92 days). Each occurrence exposes `ratingAverage` (numeric, rounded to one decimal) only once at least 3 unique members have rated that occurrence; omitted below the threshold. Never exposes comment text or member identity.
-Query: `from` (`YYYY-MM-DD`), `to` (`YYYY-MM-DD`).
-Errors: 422 VALIDATION_ERROR (`from`, `to`).
+Query: `from` (`YYYY-MM-DD`), `to` (`YYYY-MM-DD`), `limit` (1–100, default 20), `cursor` (valid only with the same dates).
+With `limit` or `cursor` the response is `{items, nextCursor}`; without both it is the bare array of every class in the
+range (the same objects as in `items`).
+Errors: 422 VALIDATION_ERROR (`from`, `to`, `limit`, `cursor`).
 
 Request:
 
 ```http
-GET /api/classes?from=2026-02-02&to=2026-02-02 HTTP/1.1
+GET /api/classes?from=2026-02-02&to=2026-02-02&limit=1 HTTP/1.1
 ```
 
 Response `200`:
 
 ```json
-[{"id": 16, "title": "Yoga sáng", "description": "", "instructorId": 89, "instructor": {"id": 89, "fullName": "Cô Mai"}, "startsAt": "2026-02-02T09:00:00+07:00", "endsAt": "2026-02-02T10:00:00+07:00", "durationMinutes": 60, "capacity": 10, "creditCost": 1, "bookedCount": 3, "spotsLeft": 7, "status": "scheduled", "seriesId": null, "ratingAverage": 4.7}]
+{"items": [{"id": 16, "title": "Yoga sáng", "description": "", "instructorId": 89, "instructor": {"id": 89, "fullName": "Cô Mai"}, "startsAt": "2026-02-02T09:00:00+07:00", "endsAt": "2026-02-02T10:00:00+07:00", "durationMinutes": 60, "capacity": 10, "creditCost": 1, "bookedCount": 3, "spotsLeft": 7, "status": "scheduled", "seriesId": null, "ratingAverage": 4.7}], "nextCursor": "WyJwdWJsaWMtY2xhc3NlczoyMDI2LTAyLTAyOjIwMjYtMDItMDIiLFsxNzY5OTk3NjAwMDAwMDAwLDE2XV0.35a3ca602dd1fc03"}
 ```
+
+### DELETE /api/admin/classes/{id}
+
+Who: admin (instructor, member → 403; anonymous → 401). Deletes a class that has no history. A class with any rating
+(hidden or not) or any booking that is not `cancelled` (booked, attended, no-show, late-cancelled or cancelled with the
+class) is kept.
+Errors: 404 NOT_FOUND; 409 CLASS_HAS_BOOKINGS.
+
+Request:
+
+```http
+DELETE /api/admin/classes/16 HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response `204`: empty body.
 
 ### PUT /api/classes/{id}/rating
 
 Who: member (admin, instructor → 403; anonymous → 401). Creates or updates the caller's single rating for a scheduled class occurrence they attended, within `[endsAt + 24h, endsAt + 24h + 7 elapsed days)`.
-Body: `stars` (integer 1–5), optional `comment` (plain text, trimmed, max 500 chars after trimming).
+Body: `stars` (integer 1–5), optional `comment` (plain text; CRLF and CR become LF, then it is trimmed; max 500 Unicode code points after that).
 Errors: 404 NOT_FOUND; 409 CLASS_CANCELLED, RATING_NOT_ELIGIBLE, RATING_WINDOW_CLOSED; 422 VALIDATION_ERROR (`stars`, `comment`).
 
 Request:
@@ -244,7 +262,7 @@ Response `200`:
 ### POST /api/me/membership/pause
 
 Who: member (admin, instructor → 403; anonymous → 401). Immediately pauses the caller's own currently paid, active
-membership for 7–14 whole elapsed days, extending `periodEnd` once, cancelling future membership bookings inside
+membership, once per paid interval (an early renewal does not add a pause until its interval starts), for 7–14 whole elapsed days, extending `periodEnd` once, cancelling future membership bookings inside
 `[pauseStartsAt, pauseEndsAt)` with 0 credits returned and no penalty, keeping waitlist places while skipping
 promotion during the pause, and taking back any held free offer for the next qualifying member.
 Body: `days` (integer 7–14).
