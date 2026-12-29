@@ -108,12 +108,13 @@ def new_booking(user_id, cls, now, entitlement_at=None) -> Booking:
     usable is decided at a time read once that lock is held. A caller that already holds the lock and decided at
     such a time passes it as `entitlement_at`."""
     User.objects.select_for_update().filter(pk=user_id).values_list("pk", flat=True).first()
-    m = memberships.usable(user_id, entitlement_at or clock.now(), lock=True)
+    checked_at = entitlement_at or clock.now()
+    m = memberships.usable(user_id, checked_at, lock=True)
     if m is not None:
         memberships.check_daily_limit(m, cls)
         return Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=0, membership=m, created_at=now)
     booking = Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}", at=checked_at)
     return booking
 
 
