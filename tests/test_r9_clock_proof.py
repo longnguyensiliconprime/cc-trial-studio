@@ -8,4 +8,4 @@ def test_r9_a01_date_bounds():
     assert supported(MAX_DATE)
     assert not supported(MIN_DATE - timedelta(days=1))
     assert not supported(MAX_DATE + timedelta(days=1))
-    assert supported(date(2026, 12, 29))
+    assert supported(date(2028, 2, 29))
