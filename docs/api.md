@@ -135,6 +135,7 @@ Response `201`:
 ```
 
 A booking cancelled because its membership expired has `status: cancelled` and `refundReason: MEMBERSHIP_EXPIRED`.
+A booking cancelled because its membership was paused has `status: cancelled`, `refundedCredits: 0`, and `refundReason: MEMBERSHIP_PAUSED`.
 
 ## Memberships
 
@@ -200,7 +201,8 @@ Response `201`:
 ### GET /api/me/membership
 
 Who: member (admin, instructor → 403; anonymous → 401). The member's latest membership, expired ones included.
-`status` is `active`, `grace` or `expired`; `graceEndsAt` is set while in grace; `lastRenewal` is the latest
+`status` is `active`, `grace` or `expired`; `pauseStartsAt` and `pauseEndsAt` are set when the current paid cycle
+has a pause (null otherwise); `graceEndsAt` is set while in grace; `lastRenewal` is the latest
 renewal attempt (`pending`, `succeeded`, `failed` or `cancelled`) or null.
 Errors: 404 NOT_FOUND (the member never subscribed).
 
@@ -214,7 +216,7 @@ Authorization: Bearer <token>
 Response `200`:
 
 ```json
-{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": true, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}
+{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": true, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "pauseStartsAt": null, "pauseEndsAt": null, "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}
 ```
 
 ### PATCH /api/me/membership
@@ -236,7 +238,33 @@ Content-Type: application/json
 Response `200`:
 
 ```json
-{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": false, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}
+{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": false, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "pauseStartsAt": null, "pauseEndsAt": null, "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}
+```
+
+### POST /api/me/membership/pause
+
+Who: member (admin, instructor → 403; anonymous → 401). Immediately pauses the caller's own currently paid, active
+membership for 7–14 whole elapsed days, extending `periodEnd` once, cancelling future membership bookings inside
+`[pauseStartsAt, pauseEndsAt)` with 0 credits returned and no penalty, keeping waitlist places while skipping
+promotion during the pause, and taking back any held free offer for the next qualifying member.
+Body: `days` (integer 7–14).
+Errors: 403 FORBIDDEN (attempting to specify another member/membership); 404 NOT_FOUND; 409 MEMBERSHIP_NOT_ACTIVE,
+MEMBERSHIP_IN_GRACE, MEMBERSHIP_EXPIRED, RENEWAL_PENDING, ALREADY_PAUSED; 422 VALIDATION_ERROR (`days`).
+
+Request:
+
+```http
+POST /api/me/membership/pause HTTP/1.1
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"days": 10}
+```
+
+Response `200`:
+
+```json
+{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": true, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-03-10T09:00:00+07:00", "pauseStartsAt": "2026-02-05T09:00:00+07:00", "pauseEndsAt": "2026-02-15T09:00:00+07:00", "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}
 ```
 
 ### GET /api/admin/memberships
@@ -256,5 +284,5 @@ Authorization: Bearer <token>
 Response `200`:
 
 ```json
-{"items": [{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": true, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}], "nextCursor": null}
+{"items": [{"id": 47, "memberId": 88, "plan": {"id": 60, "name": "Không giới hạn"}, "status": "active", "priceVnd": 1200000, "maxBookingsPerDay": 1, "autoRenew": true, "startedAt": "2026-01-31T09:00:00+07:00", "periodStart": "2026-01-31T09:00:00+07:00", "periodEnd": "2026-02-28T09:00:00+07:00", "pauseStartsAt": null, "pauseEndsAt": null, "graceEndsAt": null, "expiredAt": null, "lastRenewal": null}], "nextCursor": null}
 ```

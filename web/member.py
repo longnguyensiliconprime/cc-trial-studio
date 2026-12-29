@@ -20,7 +20,7 @@ from core import clock
 from core.errors import ApiError
 from core.validation import parse_day
 from memberships import services as memberships
-from memberships.models import Membership, Plan
+from memberships.models import Membership, Plan, Renewal
 
 
 def role_required(role, back="/"):
@@ -58,10 +58,14 @@ def classes_page(request):
     end = start + timedelta(days=6)
     rows = ratings.attach_public_averages(classes.list_between(start, end))
     mine, waiting = set(), {}
+    now = clock.now()
+    membership_paused = False
+    credit_balance = 0
     if request.user.is_authenticated and request.user.role == "member":
         mine = set(Booking.objects.filter(user=request.user, status__in=HELD).values_list("studio_class_id", flat=True))
         waiting = {e.studio_class_id: e for e in waitlist.entries_for(request.user)}  # waiting or offered
-    now = clock.now()
+        membership_paused = memberships.is_paused_user(request.user.id, now)
+        credit_balance = request.user.credit_balance
     items = []
     for c in rows:
         it = {"c": c, "time": clock.format_vi(c.starts_at), "spots": classes.spots_left(c),
@@ -78,6 +82,8 @@ def classes_page(request):
     ctx = {
         "items": items, "start": start, "end": end,
         "prev": start - timedelta(days=7), "next": start + timedelta(days=7),
+        "membership_paused": membership_paused,
+        "credit_balance": credit_balance,
     }
     return render(request, "web/classes.html", ctx)
 
@@ -156,8 +162,23 @@ def me_page(request):
     suspension = suspensions.active(request.user.id, now)
     m = Membership.objects.filter(user=request.user).select_related("plan").order_by("-id").first()
     live = m is not None and m.status != Membership.Status.EXPIRED
+    pause = memberships.current_cycle_pause(m) if m is not None else None
+    paused = memberships.is_paused(m, now) if m is not None else False
+    can_pause = (
+        m is not None
+        and m.status == Membership.Status.ACTIVE
+        and now < m.period_end
+        and not paused
+        and pause is None
+        and not m.renewals.filter(status=Renewal.Status.PENDING).exists()
+    )
     ctx = {
-        "membership": m and {"m": m, "live": live, "status": MEMBERSHIP_LABELS[m.status],
+        "membership": m and {"m": m, "live": live,
+                             "status": "Đang tạm dừng" if paused else MEMBERSHIP_LABELS[m.status],
+                             "paused": paused,
+                             "can_pause": can_pause,
+                             "pause_starts_at": clock.format_vi(pause.starts_at) if pause else None,
+                             "pause_ends_at": clock.format_vi(pause.ends_at) if pause else None,
                              "period_end": clock.format_vi(m.period_end),
                              "until": clock.format_vi(memberships.access_until(m))},
         "plans": [] if live else [{"p": p, "price": billing.vnd(p.price_vnd)}
@@ -220,6 +241,18 @@ def auto_renew_action(request):
     on = request.POST.get("autoRenew") == "1"
     return act(request, lambda: memberships.set_auto_renew(request.user, {"autoRenew": on}),
                "Đã bật tự động gia hạn." if on else "Đã tắt tự động gia hạn.", "/me")
+
+
+@require_POST
+@role_required("member", back="/me")
+def pause_membership_action(request):
+    raw_days = (request.POST.get("days") or "").strip()
+    try:
+        days = int(raw_days)
+    except ValueError:
+        days = raw_days if raw_days != "" else None
+    return act(request, lambda: memberships.pause_membership(request.user, {"days": days}),
+               "Đã tạm dừng gói thành viên.", "/me")
 
 
 @require_POST

@@ -9,6 +9,9 @@
   </div>
 </div>
 <p class="muted" data-testid="week-range">{{ start|date:"d/m/Y" }} – {{ end|date:"d/m/Y" }}</p>
+{% if membership_paused %}
+<div class="card" data-testid="pause-credit-notice">Gói thành viên của bạn đang tạm dừng — đặt lớp mới sẽ trừ buổi tập (số buổi hiện có: {{ credit_balance }}).</div>
+{% endif %}
 {% for it in items %}
 <div class="card" data-testid="class-row" data-class-id="{{ it.c.id }}">
   <div class="row">
@@ -26,7 +29,7 @@
       <input type="hidden" name="back" value="{{ request.get_full_path }}">
       <button type="submit" data-testid="btn-book"
         {% if it.c.status == "cancelled" or it.past or it.offer_until %}disabled{% endif %}>
-        {% if it.mine %}Đã đặt{% elif it.c.status == "cancelled" %}Đã hủy{% elif it.past %}Đã bắt đầu{% elif it.offer_until %}Đang giữ chỗ cho bạn{% elif it.spots == 0 %}Hết chỗ{% else %}Đặt lớp{% endif %}
+        {% if it.mine %}Đã đặt{% elif it.c.status == "cancelled" %}Đã hủy{% elif it.past %}Đã bắt đầu{% elif it.offer_until %}Đang giữ chỗ cho bạn{% elif it.spots == 0 %}Hết chỗ{% elif membership_paused %}Đặt bằng {{ it.c.credit_cost }} buổi{% else %}Đặt lớp{% endif %}
       </button>
     </form>
     {% if it.offer_until %}

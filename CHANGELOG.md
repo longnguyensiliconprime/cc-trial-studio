@@ -18,3 +18,9 @@ All notable changes to this project are documented in this file.
   view past occurrence aggregates and visible comments via `GET /api/instructor/classes/{id}/ratings` and
   `/instructor`, admins can hide comments via `POST /api/admin/class-ratings/{id}/hide` and `/admin`, and public
   class listings expose `ratingAverage` (1 decimal) once at least 3 unique members rate an occurrence.
+- Bounded membership pause (KAN-1481 r2): members can pause an active paid membership for 7–14 whole days via
+  `POST /api/me/membership/pause` and `/me` (`name="days"`), extending `periodEnd` once while preserving the F4
+  month-end anchor and accumulated pause offset, cancelling future membership bookings inside `[pauseStartsAt, pauseEndsAt)`
+  with no penalty and 0 credits returned, keeping waitlist places while skipping promotion and taking back held free offers
+  for the next qualifying member, allowing credit-paid direct bookings during the pause, resuming automatically at
+  `pauseEndsAt`, and exposing `pauseStartsAt` and `pauseEndsAt` on the membership representation.
