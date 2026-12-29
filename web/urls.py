@@ -21,6 +21,7 @@ urlpatterns = [
     path("plans/<id:pk>/subscribe", member.subscribe_action),
     path("me/membership/auto-renew", member.auto_renew_action),
     path("me/membership/pause", member.pause_membership_action),
+    path("me/credits/transfers", member.transfer_credit_action),
     path("admin", staff.admin_page),
     path("admin/classes", staff.admin_save_class),
     path("admin/classes/<id:pk>", staff.admin_save_class),

@@ -4,6 +4,7 @@ from rest_framework.views import APIView
 from billing import services
 from billing.models import CreditPack
 from core.auth import IsAdmin, IsMember
+from core.pagination import paginate
 
 
 class AdminPacksView(APIView):
@@ -53,3 +54,46 @@ class MyCreditsView(APIView):
 
     def get(self, request):
         return Response(services.credits_for(request.user))
+
+
+class MyCreditTransfersView(APIView):
+    permission_classes = [IsMember]
+
+    def get(self, request):
+        services.expire_gifts_for(request.user.id)
+        request.user.refresh_from_db(fields=["credit_balance"])
+        rows, next_cursor = paginate(
+            request.query_params,
+            services.transfers_qs(request.user),
+            keys=("created_at", "id"),
+            desc=True,
+            scope=f"credit-transfers:{request.user.id}",
+            datetime_keys=("created_at",),
+            uuid_keys=("id",),
+        )
+        return Response({
+            "balance": request.user.credit_balance,
+            "items": [services.transfer_to_dict(t, request.user.id) for t in rows],
+            "nextCursor": next_cursor,
+        })
+
+    def post(self, request):
+        transfer, created = services.transfer_credit(request.user, request.data)
+        return Response(
+            {
+                "transfer": services.transfer_to_dict(transfer, request.user.id),
+                "balance": request.user.credit_balance,
+            },
+            status=201 if created else 200,
+        )
+
+
+class MyCreditTransferView(APIView):
+    permission_classes = [IsMember]
+
+    def get(self, request, transfer_id):
+        transfer = services.transfer_for(request.user, transfer_id)
+        return Response({
+            "transfer": services.transfer_to_dict(transfer, request.user.id),
+            "balance": request.user.credit_balance,
+        })

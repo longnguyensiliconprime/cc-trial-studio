@@ -135,6 +135,29 @@
 <p class="muted">Hiện chưa có gói nào.</p>
 {% endfor %}
 
+<h2>Tặng buổi tập</h2>
+<div class="card">
+  <div class="muted" data-testid="member-id">Mã thành viên của bạn: {{ user.id }}</div>
+  <form method="post" action="/me/credits/transfers" data-testid="credit-transfer-form">{% csrf_token %}
+    <input type="hidden" name="transferId" value="{{ new_transfer_id }}">
+    <label>Mã thành viên nhận (1 buổi tập đã mua)
+      <input type="number" name="recipientId" min="1" data-testid="input-transfer-recipient" required>
+    </label>
+    <button type="submit" data-testid="btn-send-transfer">Tặng 1 buổi</button>
+  </form>
+</div>
+<div class="card" data-testid="credit-transfers-list"><table>
+  <tr><th>Thời gian</th><th>Chiều</th><th>Thành viên</th><th>Hạn sử dụng</th></tr>
+  {% for t in transfers %}
+  <tr data-testid="transfer-row" data-transfer-id="{{ t.id }}" data-direction="{{ t.direction }}">
+    <td>{{ t.created_at }}</td>
+    <td>{% if t.direction == "sent" %}Đã tặng{% else %}Đã nhận{% endif %}</td>
+    <td>{{ t.counterparty_name }}</td>
+    <td>{{ t.expires_at }}</td>
+  </tr>
+  {% empty %}<tr><td colspan="4" class="muted">Chưa có giao dịch tặng buổi tập.</td></tr>{% endfor %}
+</table></div>
+
 <h2>Lịch sử buổi tập</h2>
 <div class="card"><table>
   <tr><th>Thời gian</th><th>Thay đổi</th><th>Lý do</th></tr>

@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import F
 
 from accounts.models import User
-from billing.services import adjust_balance
+from billing.services import adjust_balance, expire_gifts_for
 from bookings import class_changes, suspensions, waitlist
 from bookings.models import HELD, Booking
 from calendars.services import booking_attachment
@@ -108,12 +108,13 @@ def new_booking(user_id, cls, now, entitlement_at=None) -> Booking:
     usable is decided at a time read once that lock is held. A caller that already holds the lock and decided at
     such a time passes it as `entitlement_at`."""
     User.objects.select_for_update().filter(pk=user_id).values_list("pk", flat=True).first()
-    m = memberships.usable(user_id, entitlement_at or clock.now(), lock=True)
+    checked_at = entitlement_at or clock.now()
+    m = memberships.usable(user_id, checked_at, lock=True)
     if m is not None:
         memberships.check_daily_limit(m, cls)
         return Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=0, membership=m, created_at=now)
     booking = Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=cls.credit_cost, created_at=now)
-    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}")
+    adjust_balance(user_id, -cls.credit_cost, "booking", f"booking:{booking.id}", at=checked_at)
     return booking
 
 
@@ -136,17 +137,22 @@ def confirmation_email(booking):
 
 
 def book(user, class_id) -> Booking:
-    with transaction.atomic():
-        cls = locked_class(class_id)
-        now = clock.now()
-        check_bookable(cls, now)
-        if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
-            raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
-        suspensions.check_can_book(user.id, now)
-        if taken(cls) >= cls.capacity:
-            raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
-        booking = new_booking(user.id, cls, now)
-        waitlist.mark_booked(user, cls)
+    try:
+        with transaction.atomic():
+            cls = locked_class(class_id)
+            now = clock.now()
+            check_bookable(cls, now)
+            if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
+                raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
+            suspensions.check_can_book(user.id, now)
+            if taken(cls) >= cls.capacity:
+                raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
+            booking = new_booking(user.id, cls, now)
+            waitlist.mark_booked(user, cls)
+    except ApiError as e:
+        if e.code == "INSUFFICIENT_CREDITS":
+            expire_gifts_for(user.id)
+        raise
     booking = Booking.objects.select_related("studio_class__instructor", "user").get(pk=booking.pk)
     confirmation_email(booking)()
     return booking

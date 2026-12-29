@@ -67,3 +67,30 @@ class CreditLedger(models.Model):
 
     class Meta:
         ordering = ["-at", "-id"]
+
+
+class CreditTransfer(models.Model):
+    """One purchased class credit gifted from sender to recipient; expires 30 elapsed days after creation."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="transfers_out")
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="transfers_in")
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    gift_remaining = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(sender=models.F("recipient")),
+                name="credit_transfer_sender_ne_recipient",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(gift_remaining__in=(0, 1)),
+                name="credit_transfer_gift_remaining_0_or_1",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["recipient", "gift_remaining", "expires_at"], name="credit_transfer_recip_rem_exp"),
+        ]

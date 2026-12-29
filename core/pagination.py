@@ -10,6 +10,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
@@ -80,19 +81,36 @@ def _after(keys: tuple[str, ...], values: list, desc: bool) -> Q:
 
 
 def paginate(params, qs, keys: tuple[str, ...] = ("id",), *, desc=False, scope="",
-             datetime_keys: tuple[str, ...] = ()) -> tuple[list, str | None]:
+             datetime_keys: tuple[str, ...] = (), uuid_keys: tuple[str, ...] = ()) -> tuple[list, str | None]:
     """Return (rows, nextCursor) for one page of `qs`. `params` is request.query_params; name the `keys` that are
-    datetime columns in `datetime_keys`."""
+    datetime columns in `datetime_keys` and UUID columns in `uuid_keys`."""
     limit = parse_limit(params)
     qs = qs.order_by(*(f"-{k}" if desc else k for k in keys))
     cursor = params.get("cursor")
     if cursor is not None:
-        values = _decode(cursor, scope, len(keys))
-        values = [from_micros(v) if k in datetime_keys else v for k, v in zip(keys, values, strict=True)]
+        raw_values = _decode(cursor, scope, len(keys))
+        values = []
+        for k, v in zip(keys, raw_values, strict=True):
+            if k in datetime_keys:
+                values.append(from_micros(v))
+            elif k in uuid_keys:
+                if not 0 <= v < 1 << 128:
+                    raise validation_error({"cursor": "Cursor không hợp lệ."})
+                values.append(uuid.UUID(int=v))
+            else:
+                values.append(v)
         qs = qs.filter(_after(keys, values, desc))
     rows = list(qs[: limit + 1])
     if len(rows) <= limit:
         return rows, None
     rows = rows[:limit]
-    last = [getattr(rows[-1], k) for k in keys]
-    return rows, _encode([to_micros(v) if k in datetime_keys else v for k, v in zip(keys, last, strict=True)], scope)
+    encoded = []
+    for k in keys:
+        v = getattr(rows[-1], k)
+        if k in datetime_keys:
+            encoded.append(to_micros(v))
+        elif k in uuid_keys:
+            encoded.append(v.int)
+        else:
+            encoded.append(v)
+    return rows, _encode(encoded, scope)
