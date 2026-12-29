@@ -53,13 +53,18 @@ def _form_from_class(c: StudioClass) -> dict:
 def _admin_page(request, form=None, editing=None, status=200):
     since = datetime.combine(clock.today() - timedelta(days=1), datetime.min.time(), clock.studio_tz())
     rows = classes.with_spots(StudioClass.objects.filter(starts_at__gte=since)).order_by("starts_at", "id")[:200]
+    ratings_raw = request.GET.get("ratings_after")
+    ratings_after = ratings.parse_admin_cursor(ratings_raw)
+    rating_rows, ratings_next = ratings.admin_ratings_page(ratings_after)
     ctx = {
         "classes": [{"c": c, "time": clock.format_vi(c.starts_at)} for c in rows],
         "instructors": User.objects.filter(role=User.Role.INSTRUCTOR, is_active=True).order_by("full_name"),
         "packs": [{"p": p, "price": billing.vnd(p.price_vnd)}
                   for p in CreditPack.objects.order_by("-active", "price_vnd")],
         "plans": [{"p": p, "price": billing.vnd(p.price_vnd)} for p in Plan.objects.order_by("-active", "price_vnd")],
-        "ratings": [{"r": r, "time": clock.format_vi(r.studio_class.starts_at)} for r in ratings.admin_list_ratings()],
+        "ratings": [{"r": r, "time": clock.format_vi(r.studio_class.starts_at)} for r in rating_rows],
+        "ratings_after": ratings_raw if ratings_after else "",
+        "ratings_next": ratings_next,
         "form": form or {"duration": 60, "capacity": 10, "credit_cost": 1},
         "editing": editing,
     }
@@ -140,7 +145,9 @@ def admin_invite_instructor(request):
 @require_POST
 @role_required("admin", back="/admin")
 def admin_hide_rating(request, pk):
-    return act(request, lambda: ratings.hide_comment(request.user, pk), "Đã ẩn nhận xét.", "/admin#ratings")
+    after = request.POST.get("ratings_after")
+    back = f"/admin?ratings_after={after}#ratings" if ratings.parse_admin_cursor(after) else "/admin#ratings"
+    return act(request, lambda: ratings.hide_comment(request.user, pk), "Đã ẩn nhận xét.", back)
 
 
 @role_required("instructor")

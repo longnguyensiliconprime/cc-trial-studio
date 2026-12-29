@@ -99,12 +99,16 @@ def paid_line(b: Booking) -> str:
     return "Đặt bằng gói thành viên, không trừ buổi." if b.membership_id else f"Đã trừ {b.credits_paid} buổi."
 
 
-def new_booking(user_id, cls, now) -> Booking:
+def new_booking(user_id, cls, now, entitlement_at=None) -> Booking:
     """Create a booking and pay for it. Caller holds the class row lock. While the member has a usable
     membership the booking costs no credits and counts towards its daily limit (409 DAILY_LIMIT); otherwise
-    the class's credits are deducted (402 INSUFFICIENT_CREDITS). Locks the member row, then the membership."""
+    the class's credits are deducted (402 INSUFFICIENT_CREDITS). Locks the member row, then the membership.
+
+    `now` may predate a wait for the member row, during which a pause can commit, so whether the membership is
+    usable is decided at a time read once that lock is held. A caller that already holds the lock and decided at
+    such a time passes it as `entitlement_at`."""
     User.objects.select_for_update().filter(pk=user_id).values_list("pk", flat=True).first()
-    m = memberships.usable(user_id, now, lock=True)
+    m = memberships.usable(user_id, entitlement_at or clock.now(), lock=True)
     if m is not None:
         memberships.check_daily_limit(m, cls)
         return Booking.objects.create(user_id=user_id, studio_class=cls, credits_paid=0, membership=m, created_at=now)

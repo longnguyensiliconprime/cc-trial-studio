@@ -110,6 +110,7 @@
         <span class="muted" data-testid="rating-hidden-badge">Đã ẩn</span>
         {% else %}
         <form method="post" action="/admin/class-ratings/{{ it.r.id }}/hide">{% csrf_token %}
+          {% if ratings_after %}<input type="hidden" name="ratings_after" value="{{ ratings_after }}">{% endif %}
           <button class="secondary" type="submit" data-testid="btn-hide-rating">Ẩn nhận xét</button>
         </form>
         {% endif %}
@@ -117,6 +118,12 @@
     </tr>
     {% empty %}<tr><td class="muted">Chưa có đánh giá nào.</td></tr>{% endfor %}
   </table>
+  {% if ratings_after or ratings_next %}
+  <p>
+    {% if ratings_after %}<a class="btn secondary" href="/admin#ratings" data-testid="ratings-newest">Mới nhất</a>{% endif %}
+    {% if ratings_next %}<a class="btn secondary" href="/admin?ratings_after={{ ratings_next }}#ratings" data-testid="ratings-older">Cũ hơn</a>{% endif %}
+  </p>
+  {% endif %}
 </div>
 <script>
 document.querySelectorAll("form[data-confirm]").forEach(function (f) {

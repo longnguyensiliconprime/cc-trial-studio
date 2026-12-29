@@ -17,7 +17,7 @@ import calendar
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -50,6 +50,12 @@ def add_months(dt: datetime, months: int) -> datetime:
     y, m = divmod(d.month - 1 + months, 12)
     y, m = d.year + y, m + 1
     return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def paid_through(m: Membership, periods: int, pause_days: int) -> datetime:
+    """When paid interval number `periods` ends: its studio-local month-end anchor plus `pause_days` elapsed days of
+    24 hours. Added in UTC because adding to a zoneinfo datetime moves the wall clock (23 or 25 h across DST)."""
+    return add_months(m.started_at, periods).astimezone(UTC) + timedelta(days=pause_days)
 
 
 def access_until(m: Membership) -> datetime:
@@ -108,9 +114,23 @@ def is_paused_user(user_id, now: datetime) -> bool:
     ).exists()
 
 
-def current_cycle_pause(m: Membership) -> MembershipPause | None:
-    """The pause record for the membership's current paid cycle, if any."""
-    return m.pauses.filter(paid_cycle_id=m.periods).first()
+def active_cycle_id(m: Membership, now: datetime) -> int:
+    """The number of the paid interval covering `now`. It is below `m.periods` while early renewals have paid for
+    intervals that have not started yet."""
+    cycle = m.periods
+    if cycle == 1 or now >= m.period_start:
+        return cycle
+    pauses = list(m.pauses.values_list("paid_cycle_id", "duration_days"))
+    cycle -= 1
+    while cycle > 1 and now < paid_through(m, cycle - 1, sum(days for c, days in pauses if c < cycle)):
+        cycle -= 1
+    return cycle
+
+
+def current_cycle_pause(m: Membership, now: datetime) -> MembershipPause | None:
+    """The pause taken in the paid interval covering `now`, if any. Pauses taken after an early renewal used to be
+    stored under the renewed interval, so a pause of an interval that has not started also counts as this one's."""
+    return m.pauses.filter(paid_cycle_id__gte=active_cycle_id(m, now)).order_by("-paid_cycle_id").first()
 
 
 def usable(user_id, now, lock=False) -> Membership | None:
@@ -155,7 +175,7 @@ def renewal_to_dict(r: Renewal | None) -> dict | None:
 
 def to_dict(m: Membership) -> dict:
     last = m.renewals.order_by("-created_at").first()
-    pause = current_cycle_pause(m)
+    pause = current_cycle_pause(m, clock.now())
     return {
         "id": m.id,
         "memberId": m.user_id,
@@ -350,7 +370,7 @@ def on_renewal_event(ev: dict, now) -> tuple[str, Notice | None]:
     r.save(update_fields=["status", "resolved_at"])
     m.periods += 1
     m.period_start = m.period_end
-    m.period_end = add_months(m.started_at, m.periods) + timedelta(days=m.pause_offset_days)
+    m.period_end = paid_through(m, m.periods, m.pause_offset_days)
     m.status = Membership.Status.ACTIVE
     m.save(update_fields=["periods", "period_start", "period_end", "status"])
     return "renewed", receipt(m, r.amount_vnd, r.id, renewed=True)
@@ -586,7 +606,8 @@ def pause_membership(user, data) -> Membership:
             raise ApiError(409, "MEMBERSHIP_EXPIRED", "Gói thành viên đã hết hạn.")
         if m.renewals.filter(status=Renewal.Status.PENDING).exists():
             raise ApiError(409, "RENEWAL_PENDING", "Gói thành viên đang chờ gia hạn nên không thể tạm dừng.")
-        if is_paused(m, now) or MembershipPause.objects.filter(membership=m, paid_cycle_id=m.periods).exists():
+        cycle = active_cycle_id(m, now)
+        if is_paused(m, now) or current_cycle_pause(m, now) is not None:
             raise ApiError(409, "ALREADY_PAUSED", "Bạn đã tạm dừng gói thành viên trong chu kỳ thanh toán này.")
 
         original_end = m.period_end
@@ -596,7 +617,7 @@ def pause_membership(user, data) -> Membership:
                 pause = MembershipPause.objects.create(
                     user=user,
                     membership=m,
-                    paid_cycle_id=m.periods,
+                    paid_cycle_id=cycle,
                     starts_at=now,
                     ends_at=ends_at,
                     duration_days=days,
@@ -613,7 +634,9 @@ def pause_membership(user, data) -> Membership:
         _record_pause_event(pause, "pause_started", "", now)
         m.period_end = revised_end
         m.pause_offset_days += days
-        m.save(update_fields=["period_end", "pause_offset_days"])
+        if cycle < m.periods:  # the paused interval grows, so the already paid next one starts later
+            m.period_start += timedelta(days=days)
+        m.save(update_fields=["period_start", "period_end", "pause_offset_days"])
         _, notices = _apply_pause_effects_locked(pause, now)
 
     waitlist.send(notices)

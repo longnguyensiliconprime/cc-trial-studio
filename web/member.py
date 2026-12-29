@@ -162,7 +162,7 @@ def me_page(request):
     suspension = suspensions.active(request.user.id, now)
     m = Membership.objects.filter(user=request.user).select_related("plan").order_by("-id").first()
     live = m is not None and m.status != Membership.Status.EXPIRED
-    pause = memberships.current_cycle_pause(m) if m is not None else None
+    pause = memberships.current_cycle_pause(m, now) if m is not None else None
     paused = memberships.is_paused(m, now) if m is not None else False
     can_pause = (
         m is not None
@@ -186,6 +186,7 @@ def me_page(request):
         "suspended_until": clock.format_vi(suspension.until) if suspension else None,
         "credits": billing.credits_for(request.user),
         "bookings": rows,
+        "max_comment_length": ratings.MAX_COMMENT_LENGTH,
         "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at),
                       "offer_until": clock.format_vi(e.offer_expires_at) if e.status == "offered" else None,
                       "offer_open": e.status == "offered" and e.offer_expires_at > now}

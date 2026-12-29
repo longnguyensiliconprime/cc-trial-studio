@@ -24,3 +24,10 @@ All notable changes to this project are documented in this file.
   with no penalty and 0 credits returned, keeping waitlist places while skipping promotion and taking back held free offers
   for the next qualifying member, allowing credit-paid direct bookings during the pause, resuming automatically at
   `pauseEndsAt`, and exposing `pauseStartsAt` and `pauseEndsAt` on the membership representation.
+
+### Fixed
+- Round 9 regressions (KAN-1488): classes with ratings or booking history can no longer be deleted (409
+  `CLASS_HAS_BOOKINGS`), `/admin` pages through all ratings, the API and `/me` share one limit of 500 Unicode code points
+  for rating comments, `GET /api/classes` is cursor-paginated when `limit` or `cursor` is sent, an early renewal no longer
+  allows a second pause in the running paid interval, bookings and waitlist promotions racing a pause no longer use the
+  paused membership, and pause days count as 24 elapsed hours across daylight-saving changes.

@@ -11,6 +11,7 @@ from classes.models import StudioClass
 from core import clock
 from core.auth import IsAdmin, IsInstructor, IsInstructorOrAdmin, IsMember
 from core.errors import ApiError, validation_error
+from core.pagination import paginate
 from core.validation import parse_day
 
 
@@ -25,8 +26,17 @@ class PublicClassesView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        rows = ratings.attach_public_averages(services.list_between(*_range(request)))
-        return Response([services.to_dict(c) for c in rows])
+        day_from, day_to = _range(request)
+        params = request.query_params
+        if "limit" not in params and "cursor" not in params:
+            rows = ratings.attach_public_averages(services.list_between(day_from, day_to))
+            return Response([services.to_dict(c) for c in rows])
+        rows, next_cursor = paginate(
+            params, services.between_qs(day_from, day_to), ("starts_at", "id"),
+            scope=f"public-classes:{day_from}:{day_to}", datetime_keys=("starts_at",),
+        )
+        ratings.attach_public_averages(rows)
+        return Response({"items": [services.to_dict(c) for c in rows], "nextCursor": next_cursor})
 
 
 class AdminClassesView(APIView):

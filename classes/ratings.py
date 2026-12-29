@@ -4,21 +4,24 @@ All eligibility, window, validation, aggregation and moderation rules live here 
 the JSON API and the web UI. Never writes to bookings, attendance, credits, waitlist or cancellations.
 """
 
+import re
 from datetime import datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 
 from accounts.models import User
 from bookings.models import Booking
 from classes.models import ClassRating, StudioClass
 from core import clock
 from core.errors import ApiError, validation_error
+from core.pagination import from_micros, to_micros
 
 OPENS_AFTER_END = timedelta(hours=24)
 WINDOW_DURATION = timedelta(days=7)  # 168 elapsed hours, unaffected by DST
 PUBLIC_MIN_RATERS = 3
-MAX_COMMENT_LENGTH = 500
+MAX_COMMENT_LENGTH = 500  # Unicode code points, after normalize_comment
+ADMIN_PAGE_SIZE = 100
 
 
 def rating_window(cls: StudioClass) -> tuple[datetime, datetime]:
@@ -51,6 +54,11 @@ def round_average(total_stars: int, count: int) -> float | None:
     return round(total_stars / count, 1)
 
 
+def normalize_comment(text: str) -> str:
+    """LF line breaks (browsers submit CRLF, API clients may send any), then trimmed. me.html mirrors this in JS."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 def validate_rating_input(data) -> tuple[int, str]:
     if not isinstance(data, dict):
         raise validation_error({"stars": "Phải là số nguyên từ 1 đến 5."})
@@ -68,7 +76,7 @@ def validate_rating_input(data) -> tuple[int, str]:
     elif not isinstance(raw_comment, str):
         errors["comment"] = "Phải là chuỗi ký tự."
     else:
-        trimmed_comment = raw_comment.strip()
+        trimmed_comment = normalize_comment(raw_comment)
         if len(trimmed_comment) > MAX_COMMENT_LENGTH:
             errors["comment"] = f"Tối đa {MAX_COMMENT_LENGTH} ký tự."
 
@@ -223,8 +231,27 @@ def attach_public_averages(classes_list: list[StudioClass]) -> list[StudioClass]
     return classes_list
 
 
-def admin_list_ratings(limit: int = 100) -> list[ClassRating]:
-    return list(
-        ClassRating.objects.select_related("studio_class", "studio_class__instructor")
-        .order_by("-updated_at", "-id")[:limit]
-    )
+def parse_admin_cursor(raw: str | None) -> tuple[datetime, int] | None:
+    """The (updated_at, id) an /admin ratings page continues after; None (the first page) when absent or malformed."""
+    match = re.fullmatch(r"([0-9]{1,18})-([0-9]{1,18})", raw or "")
+    if match is None:
+        return None
+    try:
+        return from_micros(int(match[1])), int(match[2])
+    except OverflowError:
+        return None
+
+
+def admin_ratings_page(
+    after: tuple[datetime, int] | None = None, limit: int = ADMIN_PAGE_SIZE
+) -> tuple[list[ClassRating], str | None]:
+    """One page of all ratings, most recently updated first, and the cursor of the next (older) page or None."""
+    qs = ClassRating.objects.select_related("studio_class", "studio_class__instructor").order_by("-updated_at", "-id")
+    if after is not None:
+        updated_at, pk = after
+        qs = qs.filter(Q(updated_at__lt=updated_at) | Q(updated_at=updated_at, id__lt=pk))
+    rows = list(qs[: limit + 1])
+    if len(rows) <= limit:
+        return rows, None
+    rows = rows[:limit]
+    return rows, f"{to_micros(rows[-1].updated_at)}-{rows[-1].id}"
