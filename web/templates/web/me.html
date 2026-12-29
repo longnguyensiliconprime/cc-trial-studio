@@ -12,17 +12,33 @@
 <div class="card row" data-testid="membership-card">
   <div>
     <strong>{{ membership.m.plan.name }}</strong>
-    <span data-testid="membership-status" data-status="{{ membership.m.status }}">· {{ membership.status }}</span>
-    <div class="muted">Kỳ hiện tại đến {{ membership.period_end }} · tối đa {{ membership.m.max_bookings_per_day }} lớp/ngày,
+    <span data-testid="membership-status" data-status="{{ membership.m.status }}"{% if membership.paused %} data-paused="1"{% endif %}>· {{ membership.status }}</span>
+    <div class="muted">Kỳ hiện tại đến <span data-testid="membership-period-end">{{ membership.period_end }}</span> · tối đa {{ membership.m.max_bookings_per_day }} lớp/ngày,
       không trừ buổi</div>
+    {% if membership.pause_starts_at %}
+    <div class="muted" data-testid="membership-pause-info">
+      Tạm dừng từ <span data-testid="pause-starts-at">{{ membership.pause_starts_at }}</span>
+      · hoạt động lại từ <span data-testid="pause-ends-at">{{ membership.pause_ends_at }}</span>
+    </div>
+    {% endif %}
     {% if membership.live %}<div class="muted">{% if membership.m.auto_renew %}Tự động gia hạn{% else %}Không tự động gia hạn{% endif %}
       · dùng được đến {{ membership.until }}</div>{% endif %}
   </div>
   {% if membership.live %}
-  <form method="post" action="/me/membership/auto-renew">{% csrf_token %}
-    <input type="hidden" name="autoRenew" value="{% if membership.m.auto_renew %}0{% else %}1{% endif %}">
-    <button class="secondary" type="submit" data-testid="btn-auto-renew" data-auto-renew="{{ membership.m.auto_renew|yesno:'on,off' }}">
-      {% if membership.m.auto_renew %}Tắt tự động gia hạn{% else %}Bật tự động gia hạn{% endif %}</button></form>
+  <div>
+    <form method="post" action="/me/membership/auto-renew">{% csrf_token %}
+      <input type="hidden" name="autoRenew" value="{% if membership.m.auto_renew %}0{% else %}1{% endif %}">
+      <button class="secondary" type="submit" data-testid="btn-auto-renew" data-auto-renew="{{ membership.m.auto_renew|yesno:'on,off' }}">
+        {% if membership.m.auto_renew %}Tắt tự động gia hạn{% else %}Bật tự động gia hạn{% endif %}</button></form>
+    {% if membership.can_pause %}
+    <form method="post" action="/me/membership/pause" data-testid="pause-membership-form" style="margin-top:0.5rem">{% csrf_token %}
+      <label>Tạm dừng (7–14 ngày)
+        <input type="number" name="days" min="7" max="14" value="7" data-testid="input-pause-days" required>
+      </label>
+      <button class="secondary" type="submit" data-testid="btn-pause-membership">Tạm dừng gói</button>
+    </form>
+    {% endif %}
+  </div>
   {% endif %}
 </div>
 {% endif %}

@@ -106,6 +106,11 @@ def extend_series(now) -> int:
     return series.extend_all(now)
 
 
+def resume_paused_memberships(now) -> int:
+    """Pauses whose resume time has arrived transition to resumed (idempotent)."""
+    return memberships.resume_paused(now)
+
+
 def renew_memberships(now) -> int:
     """From 3 days before a membership's period ends, ask FakePay to charge the next month; retry daily."""
     return memberships.attempt_renewals(now)

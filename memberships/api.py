@@ -37,6 +37,13 @@ class MyMembershipView(APIView):
         return Response(services.to_dict(services.set_auto_renew(request.user, request.data)))
 
 
+class MyMembershipPauseView(APIView):
+    permission_classes = [IsMember]
+
+    def post(self, request):
+        return Response(services.to_dict(services.pause_membership(request.user, request.data)))
+
+
 class AdminMembershipsView(APIView):
     permission_classes = [IsAdmin]
 

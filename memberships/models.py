@@ -38,6 +38,7 @@ class Membership(models.Model):
     periods = models.PositiveIntegerField(default=1)  # months paid so far
     period_start = models.DateTimeField()
     period_end = models.DateTimeField(db_index=True)
+    pause_offset_days = models.PositiveIntegerField(default=0)
     auto_renew = models.BooleanField(default=True)
     expired_at = models.DateTimeField(null=True, blank=True)
 
@@ -70,5 +71,48 @@ class Renewal(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["membership"], condition=models.Q(status="pending"), name="one_pending_renewal"
+            )
+        ]
+
+
+class MembershipPause(models.Model):
+    """One bounded pause of a membership within a paid cycle (`paid_cycle_id` == `Membership.periods`)."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active"
+        RESUMED = "resumed"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="membership_pauses")
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="pauses")
+    paid_cycle_id = models.PositiveIntegerField()
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(db_index=True)
+    duration_days = models.PositiveIntegerField()
+    original_period_end = models.DateTimeField()
+    revised_period_end = models.DateTimeField()
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
+    resumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "paid_cycle_id"], name="one_pause_per_paid_cycle"
+            )
+        ]
+
+
+class MembershipPauseEvent(models.Model):
+    """Idempotent audit record for pause side effects (booking cancellations, offer revocations, resume)."""
+
+    pause = models.ForeignKey(MembershipPause, on_delete=models.CASCADE, related_name="events")
+    event_type = models.CharField(max_length=40)
+    target_key = models.CharField(max_length=100, default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pause", "event_type", "target_key"], name="unique_pause_event"
             )
         ]
