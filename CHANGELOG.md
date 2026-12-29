@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file.
   with no penalty and 0 credits returned, keeping waitlist places while skipping promotion and taking back held free offers
   for the next qualifying member, allowing credit-paid direct bookings during the pause, resuming automatically at
   `pauseEndsAt`, and exposing `pauseStartsAt` and `pauseEndsAt` on the membership representation.
+- Member-to-member class credit gift: a signed-in member can give one purchased class credit to another active member,
+  recorded in the credit ledger, with a 30-day expiry for the gifted credit.
 
 ### Fixed
 - Round 9 regressions (KAN-1488): classes with ratings or booking history can no longer be deleted (409

@@ -1,5 +1,6 @@
 """Member-facing pages: class schedule, account (credits, bookings, packs)."""
 
+import uuid
 from datetime import timedelta
 from functools import wraps
 
@@ -62,6 +63,8 @@ def classes_page(request):
     membership_paused = False
     credit_balance = 0
     if request.user.is_authenticated and request.user.role == "member":
+        billing.expire_gifts_for(request.user.id)
+        request.user.refresh_from_db(fields=["credit_balance"])
         mine = set(Booking.objects.filter(user=request.user, status__in=HELD).values_list("studio_class_id", flat=True))
         waiting = {e.studio_class_id: e for e in waitlist.entries_for(request.user)}  # waiting or offered
         membership_paused = memberships.is_paused_user(request.user.id, now)
@@ -122,7 +125,8 @@ def leave_waitlist_action(request, pk):
 
 
 REASONS = {"purchase": "Mua gói", "booking": "Đặt lớp", "booking_cancelled": "Hủy đặt (hoàn)",
-           "class_cancelled": "Lớp bị hủy (hoàn)"}
+           "class_cancelled": "Lớp bị hủy (hoàn)", "transfer_out": "Tặng buổi tập",
+           "transfer_in": "Nhận tặng buổi tập", "gift_expired": "Buổi tập được tặng hết hạn"}
 
 
 MEMBERSHIP_LABELS = {"active": "Đang hoạt động", "grace": "Đang gia hạn (3 ngày)", "expired": "Đã hết hạn"}
@@ -172,6 +176,18 @@ def me_page(request):
         and pause is None
         and not m.renewals.filter(status=Renewal.Status.PENDING).exists()
     )
+    credits = billing.credits_for(request.user)
+    transfers = [
+        {
+            "id": str(t.id),
+            "direction": "sent" if t.sender_id == request.user.id else "received",
+            "counterparty_name": t.recipient.full_name if t.sender_id == request.user.id else t.sender.full_name,
+            "created_at": clock.format_vi(t.created_at),
+            "expires_at": clock.format_vi(t.expires_at),
+            "remaining": t.gift_remaining,
+        }
+        for t in billing.transfers_qs(request.user)[:50]
+    ]
     ctx = {
         "membership": m and {"m": m, "live": live,
                              "status": "Đang tạm dừng" if paused else MEMBERSHIP_LABELS[m.status],
@@ -184,7 +200,9 @@ def me_page(request):
         "plans": [] if live else [{"p": p, "price": billing.vnd(p.price_vnd)}
                                   for p in Plan.objects.filter(active=True).order_by("price_vnd", "id")],
         "suspended_until": clock.format_vi(suspension.until) if suspension else None,
-        "credits": billing.credits_for(request.user),
+        "credits": credits,
+        "transfers": transfers,
+        "new_transfer_id": str(uuid.uuid4()),
         "bookings": rows,
         "max_comment_length": ratings.MAX_COMMENT_LENGTH,
         "waitlist": [{"e": e, "position": waitlist.position(e), "time": clock.format_vi(e.studio_class.starts_at),
@@ -254,6 +272,25 @@ def pause_membership_action(request):
         days = raw_days if raw_days != "" else None
     return act(request, lambda: memberships.pause_membership(request.user, {"days": days}),
                "Đã tạm dừng gói thành viên.", "/me")
+
+
+@require_POST
+@role_required("member", back="/me")
+def transfer_credit_action(request):
+    raw_recipient = (request.POST.get("recipientId") or "").strip()
+    try:
+        recipient_id = int(raw_recipient)
+    except ValueError:
+        recipient_id = raw_recipient if raw_recipient != "" else None
+    transfer_id = (request.POST.get("transferId") or "").strip() or str(uuid.uuid4())
+    return act(
+        request,
+        lambda: billing.transfer_credit(
+            request.user, {"transferId": transfer_id, "recipientId": recipient_id, "credits": 1}
+        ),
+        "Đã tặng 1 buổi tập.",
+        "/me",
+    )
 
 
 @require_POST

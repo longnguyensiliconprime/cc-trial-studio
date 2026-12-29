@@ -3,20 +3,22 @@ import hmac
 import json
 import logging
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from accounts.models import User
-from billing.models import Checkout, CreditLedger, CreditPack, PaymentEvent
+from billing.models import Checkout, CreditLedger, CreditPack, CreditTransfer, PaymentEvent
 from core import clock, emails
-from core.errors import ApiError
+from core.errors import ApiError, validation_error
 from core.validation import BIGINT_MAX, Fields
 from memberships import services as memberships
 
 log = logging.getLogger(__name__)
 CHECKOUT_TTL = timedelta(minutes=30)
+GIFT_TTL = timedelta(days=30)
 MAX_PRICE_VND = 10**12
 # Event types for a checkout, by what was bought; renewal events refer to a membership renewal attempt (F4).
 CHECKOUT_TYPES = {"checkout.succeeded": "pack", "checkout.failed": "pack",
@@ -32,24 +34,172 @@ def vnd(amount: int) -> str:
 # --- credits -------------------------------------------------------------------------------------------------
 
 
-def adjust_balance(user_id, delta: int, reason: str, ref: str) -> User:
+def expire_gifts(user_id, now) -> int:
+    """Expire due gifted credits for `user_id` (expires_at <= now). Caller must hold the user row lock."""
+    due = list(
+        CreditTransfer.objects.select_for_update()
+        .filter(recipient_id=user_id, gift_remaining=1, expires_at__lte=now)
+        .order_by("expires_at", "id")
+    )
+    for transfer in due:
+        transfer.gift_remaining = 0
+        transfer.save(update_fields=["gift_remaining"])
+        adjust_balance(user_id, -1, "gift_expired", f"transfer:{transfer.id}", at=now)
+    return len(due)
+
+
+def expire_gifts_for(user_id) -> int:
+    """Lock the user row and expire any due gifted credits in their own transaction."""
+    with transaction.atomic():
+        User.objects.select_for_update().filter(pk=user_id).values_list("pk", flat=True).first()
+        return expire_gifts(user_id, clock.now())
+
+
+def adjust_balance(user_id, delta: int, reason: str, ref: str, *, at=None) -> User:
     """Change a balance and write the ledger row. Must run inside transaction.atomic(); locks the user row."""
     user = User.objects.select_for_update().get(pk=user_id)
+    now = at if at is not None else clock.now()
+    if reason == "booking" and delta < 0:
+        expire_gifts(user_id, now)
+        user.refresh_from_db(fields=["credit_balance"])
     if user.credit_balance + delta < 0:
         raise ApiError(402, "INSUFFICIENT_CREDITS", "Không đủ buổi tập trong tài khoản.")
+    if reason == "booking" and delta < 0:
+        gifts = list(
+            CreditTransfer.objects.select_for_update()
+            .filter(recipient_id=user_id, gift_remaining=1)
+            .order_by("expires_at", "id")[:-delta]
+        )
+        for gift in gifts:
+            gift.gift_remaining = 0
+            gift.save(update_fields=["gift_remaining"])
     user.credit_balance += delta
     user.save(update_fields=["credit_balance"])
-    CreditLedger.objects.create(user=user, at=clock.now(), delta=delta, reason=reason, ref=ref)
+    CreditLedger.objects.create(user=user, at=now, delta=delta, reason=reason, ref=ref)
     return user
 
 
 def credits_for(user) -> dict:
+    expire_gifts_for(user.id)
     user.refresh_from_db(fields=["credit_balance"])
     rows = user.ledger.all()[:200]
     return {
         "balance": user.credit_balance,
         "ledger": [{"at": clock.iso(r.at), "delta": r.delta, "reason": r.reason, "ref": r.ref} for r in rows],
     }
+
+
+def transfer_to_dict(t: CreditTransfer, viewer_id: int) -> dict:
+    sent = t.sender_id == viewer_id
+    counterparty = t.recipient if sent else t.sender
+    return {
+        "transferId": str(t.id),
+        "direction": "sent" if sent else "received",
+        "credits": 1,
+        "counterparty": {"fullName": counterparty.full_name},
+        "createdAt": clock.iso(t.created_at),
+        "expiresAt": clock.iso(t.expires_at),
+        "remaining": t.gift_remaining,
+    }
+
+
+def transfers_qs(user):
+    return (
+        CreditTransfer.objects.select_related("sender", "recipient")
+        .filter(Q(sender=user) | Q(recipient=user))
+        .order_by("-created_at", "-id")
+    )
+
+
+def transfers_for(user) -> list[CreditTransfer]:
+    expire_gifts_for(user.id)
+    user.refresh_from_db(fields=["credit_balance"])
+    return list(transfers_qs(user)[:50])
+
+
+def transfer_for(user, transfer_id) -> CreditTransfer:
+    expire_gifts_for(user.id)
+    user.refresh_from_db(fields=["credit_balance"])
+    t = transfers_qs(user).filter(pk=transfer_id).first()
+    if t is None:
+        raise ApiError(404, "NOT_FOUND", "Không tìm thấy.")
+    return t
+
+
+def transfer_credit(sender: User, data) -> tuple[CreditTransfer, bool]:
+    """Transfer 1 purchased class credit from `sender` to another active member. Returns (transfer, created)."""
+    f = Fields(data)
+    raw_tid = f.data.get("transferId")
+    try:
+        transfer_id = uuid.UUID(raw_tid.strip()) if isinstance(raw_tid, str) and raw_tid.strip() else None
+    except ValueError:
+        transfer_id = None
+    if transfer_id is None:
+        f.error("transferId", "Phải là mã UUID hợp lệ.")
+    else:
+        f.out["transfer_id"] = transfer_id
+    f.integer("recipientId", "recipient_id", lo=1, hi=BIGINT_MAX)
+    if f.has("credits"):
+        f.integer("credits", "credits", lo=1, hi=1)
+    v = f.check()
+
+    recipient_id = v["recipient_id"]
+    transfer_id = v["transfer_id"]
+    invalid_recipient = validation_error({"recipientId": "Người nhận không hợp lệ."})
+    if recipient_id == sender.id:
+        raise invalid_recipient
+
+    expired_before_402 = False
+    try:
+        with transaction.atomic():
+            ids = sorted((sender.id, recipient_id))
+            locked = {u.id: u for u in User.objects.select_for_update().filter(pk__in=ids).order_by("pk")}
+            sender_row = locked.get(sender.id)
+            recipient = locked.get(recipient_id)
+            if (
+                sender_row is None
+                or recipient is None
+                or not recipient.is_active
+                or recipient.role != User.Role.MEMBER
+            ):
+                raise invalid_recipient
+
+            now = clock.now().astimezone(UTC)
+            expires_at = now + GIFT_TTL
+            try:
+                with transaction.atomic():
+                    transfer = CreditTransfer.objects.create(
+                        id=transfer_id,
+                        sender=sender_row,
+                        recipient=recipient,
+                        created_at=now,
+                        expires_at=expires_at,
+                        gift_remaining=1,
+                    )
+            except IntegrityError:
+                existing = CreditTransfer.objects.select_related("sender", "recipient").get(pk=transfer_id)
+                if existing.sender_id == sender.id and existing.recipient_id == recipient.id:
+                    expire_gifts(sender.id, now)
+                    sender.refresh_from_db(fields=["credit_balance"])
+                    return existing, False
+                raise ApiError(409, "TRANSFER_ID_REUSED", "Mã chuyển buổi đã được sử dụng.") from None
+
+            if expire_gifts(sender.id, now):
+                expired_before_402 = True
+                sender_row.refresh_from_db(fields=["credit_balance"])
+            unspent_gifts = CreditTransfer.objects.filter(recipient_id=sender.id, gift_remaining=1).count()
+            if sender_row.credit_balance - unspent_gifts < 1:
+                raise ApiError(402, "INSUFFICIENT_CREDITS", "Không đủ buổi tập đã mua để tặng.")
+
+            ref = f"transfer:{transfer.id}"
+            adjust_balance(sender.id, -1, "transfer_out", ref, at=now)
+            adjust_balance(recipient.id, 1, "transfer_in", ref, at=now)
+            sender.refresh_from_db(fields=["credit_balance"])
+            return transfer, True
+    except ApiError as e:
+        if e.code == "INSUFFICIENT_CREDITS" and expired_before_402:
+            expire_gifts_for(sender.id)
+        raise
 
 
 # --- packs ---------------------------------------------------------------------------------------------------

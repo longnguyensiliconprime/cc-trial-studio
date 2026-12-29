@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import F
 
 from accounts.models import User
-from billing.services import adjust_balance
+from billing.services import adjust_balance, expire_gifts_for
 from bookings import class_changes, suspensions, waitlist
 from bookings.models import HELD, Booking
 from calendars.services import booking_attachment
@@ -136,17 +136,22 @@ def confirmation_email(booking):
 
 
 def book(user, class_id) -> Booking:
-    with transaction.atomic():
-        cls = locked_class(class_id)
-        now = clock.now()
-        check_bookable(cls, now)
-        if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
-            raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
-        suspensions.check_can_book(user.id, now)
-        if taken(cls) >= cls.capacity:
-            raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
-        booking = new_booking(user.id, cls, now)
-        waitlist.mark_booked(user, cls)
+    try:
+        with transaction.atomic():
+            cls = locked_class(class_id)
+            now = clock.now()
+            check_bookable(cls, now)
+            if Booking.objects.filter(studio_class=cls, status__in=HELD, user=user).exists():
+                raise ApiError(409, "ALREADY_BOOKED", "Bạn đã đặt lớp này.")
+            suspensions.check_can_book(user.id, now)
+            if taken(cls) >= cls.capacity:
+                raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
+            booking = new_booking(user.id, cls, now)
+            waitlist.mark_booked(user, cls)
+    except ApiError as e:
+        if e.code == "INSUFFICIENT_CREDITS":
+            expire_gifts_for(user.id)
+        raise
     booking = Booking.objects.select_related("studio_class__instructor", "user").get(pk=booking.pk)
     confirmation_email(booking)()
     return booking

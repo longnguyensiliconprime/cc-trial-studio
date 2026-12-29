@@ -18,6 +18,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 
 from accounts.models import User
+from billing.services import expire_gifts, expire_gifts_for
 from bookings import services, suspensions
 from bookings.models import HELD, IN_LINE, Booking, WaitlistEntry
 from classes import services as class_services
@@ -176,12 +177,15 @@ def promote(cls: StudioClass) -> list[Notice]:
         if m is not None:
             if memberships.day_full(m, cls):  # skipped silently, like a suspension; keeps their place
                 continue
-        elif member.credit_balance < cls.credit_cost:
-            if not entry.notified:
-                entry.short_notified_at = now
-                entry.save(update_fields=["short_notified_at"])
-                notices.append(_short_email(member, cls))
-            continue
+        else:
+            if expire_gifts(member.id, entitlement_at):
+                member.refresh_from_db(fields=["credit_balance"])
+            if member.credit_balance < cls.credit_cost:
+                if not entry.notified:
+                    entry.short_notified_at = now
+                    entry.save(update_fields=["short_notified_at"])
+                    notices.append(_short_email(member, cls))
+                continue
         if offer:
             entry.status, entry.offered_at, entry.offer_expires_at = OFFERED, now, now + OFFER_TTL
             entry.offered_via_membership = m is not None
@@ -231,28 +235,37 @@ def _offer_email(user, cls, entry, via_membership=False) -> Notice:
 
 def accept(user, entry_id) -> Booking:
     """The member takes the spot they were offered; it is paid for now (credits or membership)."""
-    with transaction.atomic():
-        cls_id = WaitlistEntry.objects.filter(pk=entry_id, user=user).values_list("studio_class_id", flat=True).first()
-        if cls_id is None:
-            raise ApiError(404, "NOT_FOUND", "Không tìm thấy.")
-        cls = services.locked_class(cls_id)
-        entry = WaitlistEntry.objects.select_for_update().get(pk=entry_id)
-        now = clock.now()
-        if entry.status == WaitlistEntry.Status.OFFER_EXPIRED or (
-            entry.status == OFFERED and entry.offer_expires_at <= now
-        ):
-            raise ApiError(409, "OFFER_EXPIRED", "Lời mời nhận chỗ đã hết hạn.")
-        if entry.status == WAITING:
-            raise ApiError(409, "NO_OFFER", "Bạn chưa được mời nhận chỗ.")
-        if entry.status != OFFERED:
-            raise ApiError(409, "WAITLIST_NOT_ACTIVE", "Bạn không còn trong danh sách chờ.")
-        services.check_bookable(cls, now)
-        suspensions.check_can_book(user.id, now)
-        if services.active_count(cls) >= cls.capacity:  # the admin lowered the capacity meanwhile
-            raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
-        booking = services.new_booking(user.id, cls, now)
-        entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.ACCEPTED, now, booking
-        entry.save(update_fields=["status", "ended_at", "booking"])
+    try:
+        with transaction.atomic():
+            cls_id = (
+                WaitlistEntry.objects.filter(pk=entry_id, user=user)
+                .values_list("studio_class_id", flat=True)
+                .first()
+            )
+            if cls_id is None:
+                raise ApiError(404, "NOT_FOUND", "Không tìm thấy.")
+            cls = services.locked_class(cls_id)
+            entry = WaitlistEntry.objects.select_for_update().get(pk=entry_id)
+            now = clock.now()
+            if entry.status == WaitlistEntry.Status.OFFER_EXPIRED or (
+                entry.status == OFFERED and entry.offer_expires_at <= now
+            ):
+                raise ApiError(409, "OFFER_EXPIRED", "Lời mời nhận chỗ đã hết hạn.")
+            if entry.status == WAITING:
+                raise ApiError(409, "NO_OFFER", "Bạn chưa được mời nhận chỗ.")
+            if entry.status != OFFERED:
+                raise ApiError(409, "WAITLIST_NOT_ACTIVE", "Bạn không còn trong danh sách chờ.")
+            services.check_bookable(cls, now)
+            suspensions.check_can_book(user.id, now)
+            if services.active_count(cls) >= cls.capacity:  # the admin lowered the capacity meanwhile
+                raise ApiError(409, "CLASS_FULL", "Lớp đã đủ chỗ.")
+            booking = services.new_booking(user.id, cls, now)
+            entry.status, entry.ended_at, entry.booking = WaitlistEntry.Status.ACCEPTED, now, booking
+            entry.save(update_fields=["status", "ended_at", "booking"])
+    except ApiError as e:
+        if e.code == "INSUFFICIENT_CREDITS":
+            expire_gifts_for(user.id)
+        raise
     services.confirmation_email(booking)()
     return Booking.objects.select_related("studio_class__instructor").get(pk=booking.pk)
 

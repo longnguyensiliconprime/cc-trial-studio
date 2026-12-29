@@ -129,6 +129,69 @@ Response `200`:
 {"received": true, "outcome": "paid"}
 ```
 
+### POST /api/me/credits/transfers
+
+Who: member (admin, instructor → 403; anonymous → 401). Gifts 1 purchased class credit from the authenticated member
+to another active member. Replaying the same `transferId` with the same sender and recipient returns `200` with the
+original transfer and no new ledger rows. The gifted credit expires 30 elapsed days (30 × 24 h) after `createdAt`.
+Body: `transferId` (UUID string), `recipientId` (integer user id), optional `credits` (must be `1`).
+Errors: 402 INSUFFICIENT_CREDITS; 409 TRANSFER_ID_REUSED; 422 VALIDATION_ERROR (`transferId`, `recipientId`, `credits`).
+
+Request:
+
+```http
+POST /api/me/credits/transfers HTTP/1.1
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"transferId": "3af845d1-12be-4332-b1cd-e1e4120d969b", "recipientId": 89, "credits": 1}
+```
+
+Response `201`:
+
+```json
+{"transfer": {"transferId": "3af845d1-12be-4332-b1cd-e1e4120d969b", "direction": "sent", "credits": 1, "counterparty": {"fullName": "Minh Trần"}, "createdAt": "2026-02-02T09:00:00+07:00", "expiresAt": "2026-03-04T09:00:00+07:00", "remaining": 1}, "balance": 2}
+```
+
+### GET /api/me/credits/transfers
+
+Who: member (admin, instructor → 403; anonymous → 401). Lists transfers where the caller is the sender or recipient,
+newest first, exposing only the counterparty's `fullName`, alongside the caller's updated `balance`.
+Query: `limit` (1–100, default 20), `cursor`.
+Errors: 422 VALIDATION_ERROR (`limit`, `cursor`).
+
+Request:
+
+```http
+GET /api/me/credits/transfers?limit=20 HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response `200`:
+
+```json
+{"balance": 2, "items": [{"transferId": "3af845d1-12be-4332-b1cd-e1e4120d969b", "direction": "sent", "credits": 1, "counterparty": {"fullName": "Minh Trần"}, "createdAt": "2026-02-02T09:00:00+07:00", "expiresAt": "2026-03-04T09:00:00+07:00", "remaining": 1}], "nextCursor": null}
+```
+
+### GET /api/me/credits/transfers/{transferId}
+
+Who: member (admin, instructor → 403; anonymous → 401). Returns a single transfer where the caller is the sender or
+recipient, alongside the caller's updated `balance`.
+Errors: 404 NOT_FOUND (unknown transfer or another member's transfer).
+
+Request:
+
+```http
+GET /api/me/credits/transfers/3af845d1-12be-4332-b1cd-e1e4120d969b HTTP/1.1
+Authorization: Bearer <token>
+```
+
+Response `200`:
+
+```json
+{"transfer": {"transferId": "3af845d1-12be-4332-b1cd-e1e4120d969b", "direction": "sent", "credits": 1, "counterparty": {"fullName": "Minh Trần"}, "createdAt": "2026-02-02T09:00:00+07:00", "expiresAt": "2026-03-04T09:00:00+07:00", "remaining": 1}, "balance": 2}
+```
+
 ## Bookings
 
 ### POST /api/classes/{id}/bookings
