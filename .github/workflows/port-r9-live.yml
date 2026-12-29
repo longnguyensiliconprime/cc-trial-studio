@@ -1,0 +1,115 @@
+name: TEST R9 live evidence
+on:
+  pull_request:
+    branches: [test/port-release-2812]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'test/port-r9-live-c' || github.head_ref == 'test/port-r9-live-d')
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: studio
+          POSTGRES_USER: studio
+          POSTGRES_PASSWORD: studio
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U studio" --health-interval 5s --health-timeout 3s --health-retries 25
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: python manage.py makemigrations --check --dry-run
+      - run: pytest --junitxml=port-r9-live-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: port-r9-live-tests
+          path: port-r9-live-junit.xml
+          if-no-files-found: error
+  publish:
+    needs: test
+    if: >-
+      always() && needs.test.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'test/port-r9-live-c' || github.head_ref == 'test/port-r9-live-d')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: port-r9-live-tests
+      - name: Normalize JUnit without executing code from the pull request
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          import json
+          import re
+          from xml.etree import ElementTree
+          from pathlib import Path
+
+          junit = Path("port-r9-live-junit.xml")
+          if junit.stat().st_size > 8_000_000:
+              raise ValueError("JUnit output exceeds the trial limit")
+          tree = ElementTree.parse(junit)
+          counts = Counter()
+          required = {}
+          for test in tree.iter("testcase"):
+              result = "passed"
+              for tag in ("failure", "error", "skipped"):
+                  if test.find(tag) is not None:
+                      result = tag
+                      break
+              counts[result] += 1
+              label = re.match(r"^test_r9_([cd][0-9]{2})_", test.attrib.get("name", ""))
+              if label:
+                  item = required.setdefault(label.group(1).upper(), Counter())
+                  item[result] += 1
+          if sum(counts.values()) == 0:
+              raise ValueError("No test cases in JUnit")
+          Path("normalized.json").write_text(json.dumps({"counts": counts, "criteria": required}))
+          PY
+      - uses: actions/github-script@v7
+        env:
+          TEST_JOB_RESULT: ${{ needs.test.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const data = JSON.parse(fs.readFileSync('normalized.json', 'utf8'));
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pr.number, per_page: 100
+            });
+            const packet = {
+              pr: pr.number, head: pr.head.sha, base: pr.base.sha, baseBranch: pr.base.ref,
+              workflowRunId: context.runId, runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+              jobResult: process.env.TEST_JOB_RESULT, counts: data.counts, criteria: data.criteria,
+              files: files.map(f => ({path: f.filename, status: f.status, changes: f.changes}))
+            };
+            const path = 'r9-live/' + pr.head.sha + '-' + context.runId + '-' + packet.runAttempt + '.json';
+            await github.rest.repos.createOrUpdateFileContents({
+              owner, repo, path, branch: 'test/port-r9-evidence', message: 'TEST R9 publish live CI evidence',
+              content: Buffer.from(JSON.stringify(packet)).toString('base64')
+            });
